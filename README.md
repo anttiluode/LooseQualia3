@@ -26,6 +26,11 @@ eye's loops has not been measured.
   dropped and the rest is fenced. The frequency list includes **names of real people**, so the painter may draw a
   likeness of one. `--more 0` keeps to the model's own tokens (13,371 places), where word pieces such as "garg" are
   among them. `--names` adds capitalised tokens. `--words wordnet` goes back to the old set.
+* **Footprints that fade**, so it does not keep going back to the same subjects. After each leg the MLPs of blocks 0
+  to 8 write a little less in the direction of where it walked. The wear fades and is capped, the weights are not
+  edited, and closing the program forgets it. The map is read again from the worn model every 5 legs, which takes a
+  while with the large word list. `--wear 0.2` (0 turns it off), `--recover 0.05`, `--budget 1.15`. These settings
+  have not been measured. See `wear.py`.
 * **The eye turns the body.** It used to slide the explorer toward what it saw. Now the body turns part of the way
   toward it through the heading ring and walks, so some of the old heading carries on. The page and `--eye-moves`
   switch between `turn` and `pull` (the old way), so the two can be compared. **pull** sets how much of the turn and
@@ -107,13 +112,12 @@ explorer walks in and the mind that decides where to go.
 The two do not fit in 12 GB together, so they take turns: the explorer makes one decision and walks a leg,
 then the card goes to FLUX, which paints the trip.
 
-**What gets painted** is the straight line from the concept where the leg began to the one where it ended, with
-**images between** evenly spaced on it (6 unless you change it). The steps and the eye's detours on the way are not
-painted. A leg that does not move paints nothing. The same seed and the same start give the same pictures again;
+**What gets painted** is each jump as a straight line from one concept to the next, with **images between** evenly
+spaced on it (6 unless you change it). With the eye open a leg has two jumps, the eye's and then the explorer's.
+The single steps on the way are not painted. A leg that does not move paints nothing. The same seed and the same start give the same pictures again;
 change `--start` or `--seed` for others.
 
-The galaxy positions are a PCA of this model's own word states. The line on it is the trip being painted, from the
-last concept to the current one.
+The galaxy positions are a PCA of this model's own word states. The line on it is the jump being painted.
 
 ## The controls
 
@@ -183,7 +187,7 @@ runs the tests the same way.
 
 `trip.py` writes the trip file.
 
-`loose.py` the app: the page and the walk,
+`loose.py` the app: the page and the walk, `wear.py` the fading footprints,
 `eye.py` the eye, `painter.py` spot to picture, `static/` the pages, `tiny.py` the test models.
 `space.py`, `ring.py`, `explorer.py`, `brain.py`, `qwen.py` and `data/words.json` come unchanged from
 InnerSpace (its page is rearranged here). `flux_knob.py` and `img_knob.py` come unchanged from SemanticControlKnob.

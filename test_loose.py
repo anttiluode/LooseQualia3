@@ -15,6 +15,7 @@ import eye
 import harvest
 import painter
 import tiny
+import wear
 
 
 class LooseQualia(unittest.TestCase):
@@ -222,6 +223,27 @@ class LooseQualia(unittest.TestCase):
         self.assertTrue(np.allclose(state['trail'][0], app.exp.sp.to3d(a)))
         self.assertTrue(np.allclose(state['trail'][-1], app.exp.sp.to3d(b)))
         app.set_knob(dict(per_step=1))
+
+    def test_both_jumps_are_painted(self):
+        app = self.app
+        p = [app.exp.sp.C[i] for i in (3, 60, 4)]
+        app.jumps, app.last_spot = [(p[0], p[1]), (p[1], p[2])], None
+        shots = app.shots(dict(source='spot', per_step=2))
+        self.assertEqual(len(shots), 4 + 3)             # the shared middle picture is painted once
+        self.assertTrue(np.allclose(shots[3][1], p[1]))
+        self.assertTrue(np.allclose(shots[-1][1], p[2]))
+
+    def test_walking_wears_the_model_and_the_wear_is_capped(self):
+        with tempfile.TemporaryDirectory() as runs:
+            app = loose.Loose(tiny.lens(), size=128, limit=200, runs=runs, words='wordnet', wear=0.2, budget=0.3)
+            before = app.exp.sp.C.copy()
+            for i in range(wear.REREAD):
+                app.exp.queue.append(dict(op='go', a=app.exp.sp.words[5 + 20 * i]))
+                app.leg()
+            self.assertGreater(app.wear.size(), 0)
+            self.assertLessEqual(app.wear.size(), 0.3 + 1e-3)
+            self.assertFalse(np.allclose(app.exp.sp.C, before))
+            self.assertIn('start', app.exp.markers)
 
     def test_server(self):
         srv = ThreadingHTTPServer(('127.0.0.1', 0), loose.handler(self.app))

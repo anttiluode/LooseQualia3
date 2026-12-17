@@ -33,6 +33,7 @@ from explorer import Expedition, GOALS
 from img_knob import contrast_1d, write_animation
 from space import Space, unit
 from trip import Trip, stamp
+import wear as wearing
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCES = ('spot', 'word', 'thought')
@@ -61,7 +62,7 @@ def broken(text):
 class Loose:
     def __init__(self, lens, picture_filter=None, fence=None, size=512, seed=42, limit=None,
                  goal=GOALS[0], start='thought', runs=os.path.join(HERE, 'runs'), eye_loader=eye.load_siglip,
-                 names=False, more=100000, words='model', harvest_checks=None):
+                 names=False, more=100000, words='model', harvest_checks=None, wear=0.0, recover=0.05, budget=1.15):
         self.lens, self.filter, self.fence = lens, picture_filter, fence or painter.Fence()
         self.lm = qwen.Lm(lens.encoder, lens.pipe.tokenizer, lens.device)
         self.lm.read = lens.out_layers[0] - 1          # the block whose output FLUX reads first
@@ -77,6 +78,10 @@ class Loose:
         clean = space.clean
         space.clean = lambda c: '' if self.fence.blocked(c) else clean(c)
         self.exp = Expedition(self.lm, space, goal=goal, start=start, step_delay=0.0)
+        self.wear = wearing.Wear(self.lm, space, wear, recover, budget) if wear > 0 else None
+        exp = self.exp              # the start marker was "home", which pulled the explorer toward the word home
+        exp.markers = {('start' if k == 'home' else k): v for k, v in exp.markers.items()}
+        self._no_same_road_twice()
         self.knob = dict(source='spot', words=1.0, picture=1.0, mind=1.0, sealed=True, per_step=6, restless=False,
                          eye='off', eye_moves='turn', pull=0.5, boredom=0.5)
         self.eye, self.eye_loader, self.runs = None, eye_loader, runs
@@ -91,11 +96,11 @@ class Loose:
         self.last_spot, self.walked = None, []
         self.been, self.heard_at = [], None     # for getting unstuck
         self.road, self.road_step = None, 0      # (from, to) of the latest trip, and the step it began at
-        self.trip_to_paint = None
+        self.jumps = []
         self.rng = np.random.default_rng(seed)
         self.eye_note, self.pictures = None, []             # this leg's part of the trip
         self.trip = Trip(self.folder, dict(size=size, seed=seed, words=len(space.words),
-                                           goal=self.exp.goal, start=self.exp.markers['home'][0]))
+                                           goal=self.exp.goal, start=self.exp.markers['start'][0], wear=wear))
         self.trip.log = [dict(e) for e in self.exp.events]
         self._watch()
 
@@ -148,6 +153,25 @@ class Loose:
         self.walked.append(dict(p=self.exp.body.p.copy(), word=self.exp.near[0][0]))
 
     # ------------------------------------------------------------------ getting unstuck
+    def _no_same_road_twice(self):
+        """The same BRIDGE twice in a row walks out and straight back to where it stands. The second one is not
+        walked: it is told so and takes one step forward instead."""
+        exp = self.exp
+        act = exp.act
+
+        def guarded(a, by):
+            if by == 'explorer' and a.get('op') == 'bridge' and exp.last_actions \
+                    and exp.describe(a) == exp.last_actions[-1]:
+                exp.recent.append(f'You just walked the road from "{a["a"]}" to "{a["b"]}". Walking it again '
+                                  f'teaches nothing new, so you only stepped forward. Choose another place.')
+                exp.event('(the same road twice in a row: one step forward instead)', 'world')
+                with exp.lock:
+                    exp.last_actions = (exp.last_actions + [exp.describe(a)])[-6:]
+                exp.walk(1, 0.25 * exp.sp.m)
+                return
+            return act(a, by)
+        exp.act = guarded
+
     def circling(self):
         """True when the nearest concepts are still largely those of three decisions ago."""
         self.been = (self.been + [{w for w, _, _ in self.exp.near}])[-4:]
@@ -227,27 +251,27 @@ class Loose:
 
     # ------------------------------------------------------------------ one leg: walk, then paint
     def shots(self, k):
-        """What to paint for this leg: (caption, spot or None, prompt or None). The pictures lie on the straight
-        line from where the leg began to where it ended, not on the steps and detours in between."""
+        """What to paint for this leg: (caption, spot or None, prompt or None, jump or None). Each jump (the eye's,
+        then the explorer's) is painted on its own straight line, not along the steps in between."""
         if k['source'] == 'thought':
-            return [(self.exp.thought, None, self.exp.thought)] if self.exp.thought.strip() else []
-        if self.trip_to_paint is None:                     # it did not move: nothing new to see
-            return []
-        a, b = self.trip_to_paint
-        spots = [a + (b - a) * j / (k['per_step'] + 1) for j in range(k['per_step'] + 2)]
-        if self.last_spot is not None and np.allclose(spots[0], self.last_spot):
-            spots = spots[1:]                               # the last trip already ended on this picture
-        out = []
-        for spot in spots:
-            word = self.exp.sp.nearest(spot, 1)[0][0]
-            prompt = f'{painter.CARRIER} {word}' if k['source'] == 'word' else None
-            out.append((word if prompt else f'near {word}', spot, prompt))
+            thought = self.exp.thought
+            return [(thought, None, thought, None)] if thought.strip() else []
+        out, last = [], self.last_spot
+        for a, b in self.jumps:
+            spots = [a + (b - a) * j / (k['per_step'] + 1) for j in range(k['per_step'] + 2)]
+            if last is not None and np.allclose(spots[0], last):
+                spots = spots[1:]                           # the last line already ended on this picture
+            for spot in spots:
+                word = self.exp.sp.nearest(spot, 1)[0][0]
+                prompt = f'{painter.CARRIER} {word}' if k['source'] == 'word' else None
+                out.append((word if prompt else f'near {word}', spot, prompt, (a, b)))
+            last = b
         return out
 
     def paint(self):
         k = dict(self.knob)
         ready = []
-        for caption, spot, prompt in self.shots(k):
+        for caption, spot, prompt, jump in self.shots(k):
             if self.fence.blocked(caption):
                 self.skipped += 1
                 continue
@@ -256,13 +280,13 @@ class Loose:
                 cond = painter.knob_words(self.lens, embeds, s, e, k['words'])
             else:
                 cond = self.lens.condition(prompt, k['words'], 0, k['sealed'], False, False, '', 0.0, 0, 7919, turn=True)
-            ready.append((caption, spot, tuple(t.cpu() for t in cond)))
-        for caption, spot, cond in ready:            # the card changes hands once per leg
+            ready.append((caption, spot, jump, tuple(t.cpu() for t in cond)))
+        for caption, spot, jump, cond in ready:            # the card changes hands once per leg
             began = time.time()
             img, _ = self.lens.generate(caption, target='text' if k['picture'] == 1.0 else 'spatial',
                                         beta=k['picture'], stage='double', size=self.size, seed=self.seed,
                                         steps=4, prepared=cond)
-            self.cursor = spot
+            self.cursor, self.road = spot, jump or self.road
             if self.filter and not self.filter.ok(img):
                 self.skipped += 1
                 self.exp.event('(a picture was held back by the filter)', 'world')
@@ -303,12 +327,20 @@ class Loose:
             who = exp.think()
         p2 = exp.body.p.copy()
         action = exp.last_actions[-1] if exp.last_actions else ''
-        self.trip_to_paint = None
-        if float(np.linalg.norm(p2 - p0)) > 1e-3 * exp.sp.m:      # it moved: the trip to paint and to show
-            self.trip_to_paint = self.road = (p0, p2)
-            self.road_step = step
+        self.jumps = [(a, b) for a, b in ((p0, p1), (p1, p2))         # the eye's jump, then the decision's
+                      if float(np.linalg.norm(b - a)) > 1e-3 * exp.sp.m]
+        if self.jumps:
+            self.road, self.road_step = self.jumps[-1], step
         self.paint()
         self.record(began, goal, knobs, here, who, action, (p0, p1, p2), heard, unread, held)
+        if self.wear:
+            self.wear_down()
+
+    def wear_down(self):
+        """After the pictures, wear the model where this leg walked."""
+        self.lens.swap.use(self.lens.encoder)               # painting left FLUX on the card
+        read = self.wear.leg([w['p'] for w in self.walked] or [self.exp.body.p.copy()])
+        self.exp.event(f'wear: scar {self.wear.size():.2f}' + (', the map is read again' if read else ''), 'world')
 
     def record(self, began, goal, knobs, here, who, action, spots, heard, unread, held):
         """Add this leg to the trip and rewrite trip.json."""
@@ -510,6 +542,9 @@ def main(argv=None):
     ap.add_argument('--start', default='thought', help='the word the explorer wakes up at')
     ap.add_argument('--limit', type=int, help='use only the first N words')
     ap.add_argument('--no-filter', action='store_true', help='show pictures without the classifier')
+    ap.add_argument('--wear', type=float, default=0.2, help='how much one leg wears the model where it walked; 0: off')
+    ap.add_argument('--recover', type=float, default=0.05, help='share of the wear that fades each leg')
+    ap.add_argument('--budget', type=float, default=1.15, help='largest size of the wear')
     ap.add_argument('--port', type=int, default=8030)
     ap.add_argument('--words', choices=('model', 'wordnet'), default='model',
                     help='model: the 8,000 nouns plus whole words harvested from Qwen; wordnet: only the 8,000')
@@ -546,7 +581,7 @@ def main(argv=None):
             except Exception as e:      # asked for a filter and cannot have one: do not run without saying so
                 raise SystemExit(f'The picture filter could not load ({e}). Fix that, or run with --no-filter.')
         lens = KleinLens()
-    app = Loose(lens, picture_filter, size=a.size, seed=a.seed, limit=a.limit, goal=a.goal,
+    app = Loose(lens, picture_filter, size=a.size, seed=a.seed, limit=a.limit, wear=a.wear, recover=a.recover, budget=a.budget, goal=a.goal,
                 start=a.start, eye_loader=eye_loader, names=a.names, more=a.more, words=a.words,
                 harvest_checks=checks)
     app.set_knob(dict(eye=a.eye or ('on' if a.headless else 'off'), pull=a.pull, boredom=a.boredom, mind=a.mind,
