@@ -1,4 +1,5 @@
-"""loose2: LooseQualia 3 where walking wears the model. loose.py is not changed; this file sits beside it.
+"""loose2: LooseQualia 3 where walking wears the model. This is the main explorer; loose.py holds the page and
+the walk it is built on, and `python loose.py` starts this.
 
     python3.13 loose2.py                                   the page, at http://127.0.0.1:8031
     python3.13 loose2.py --headless --legs 40 --no-paint                         one wearing walk, quick
@@ -6,7 +7,7 @@
     python3.13 loose2.py --headless --legs 30 --no-paint --compare runs/<run>/scar.npz --seeds 1,2
     python3.13 loose2.py --tiny --headless --legs 3        plumbing check
 
-All other options are loose.py's. Do not run it at the same time as loose.py on one 12 GB card.
+All other options are loose.py's. --mode off walks without wearing anything.
 
 The default: footprints that fade
     Each leg wears the model where the explorer walked (--wear 0.2, shared over the leg's steps, so a long BRIDGE
@@ -17,9 +18,8 @@ The default: footprints that fade
     the walk kept moving while the ground was still wearing.
 
 Words
-    The model's own whole words (--more 0 is the default here): about 12,800 places with modern words such as linux,
-    podcast or blockchain. Pieces the frequency list counts as words are dropped: n't stems (shouldn, hadn) and short
-    beginnings of a far more common word (hosp, aust). Some real but rare short words go too (candid, sever).
+    The model's own whole words (--more 0 is the default here), about 13,400 places. Word pieces such as garg or
+    hosp that slip through the harvest are left in: they are places too.
 
 What wears
     The MLP's down_proj in the chosen blocks (--layers, default 0-8). With a unit direction c where it stepped:
@@ -90,9 +90,6 @@ MODES = ('off', 'erode', 'random', 'reinforce')
 OPT = argparse.Namespace(mode='erode', wear=0.2, recover=0.05, budget=1.15, scar=None, probe_every=5, no_paint=False,
                          layers=None, reread=5, rotate=None, greedy=False, walk_seed=0, tag='', paint_frozen=False)
 LAYERS = '0-8'      # the default: wear the first nine blocks, so the map itself moves
-# n't stems the tokenizer holds as words ("shouldn" in "shouldn't")
-NT = {'didn', 'doesn', 'wasn', 'weren', 'aren', 'isn', 'couldn', 'wouldn', 'shouldn', 'hadn', 'hasn', 'mustn',
-      'needn', 'mightn', 'shan'}
 CARRIERS = ['One word that comes to mind is', 'I keep thinking about']
 N_SET = 12          # visited places and far places in the concept probe
 
@@ -196,28 +193,6 @@ def active_rotation(C, seed=11, share=0.9):
     return Q.astype(np.float32), k
 
 
-def whole_words():
-    """An `english` check for the harvest that also drops word pieces the frequency list counts as words: n't stems
-    (shouldn, hadn) and short beginnings of a far more common word (hosp, aust, gast). Common short words stay."""
-    from wordfreq import top_n_list, zipf_frequency
-    best = {}
-    for t in top_n_list('en', 300000):
-        f = None
-        for k in range(3, min(len(t), 7)):
-            f = zipf_frequency(t, 'en') if f is None else f
-            if best.get(t[:k], 0) < f:
-                best[t[:k]] = f
-
-    def english(w):
-        if w in NT:
-            return False
-        f = zipf_frequency(w, 'en')
-        if f < 2.0:
-            return False
-        return not (len(w) <= 6 and f < 3.5 and best.get(w, 0) > f + 1.0)
-    return english
-
-
 def parse_layers(spec, read, n):
     """'' -> [read]; '8'; '0-8'; '0,4,8'."""
     if not str(spec).strip():
@@ -283,8 +258,6 @@ def read_states(lm, words):
 
 class Wearing(Base):
     def __init__(self, lens, *args, **kw):
-        if kw.get('words', 'model') == 'model' and 'harvest_checks' not in kw:
-            kw['harvest_checks'] = dict(english=whole_words())
         super().__init__(lens, *args, **kw)
         sp, lm = self.exp.sp, self.lm
         old = np.load(OPT.scar) if OPT.scar else None
