@@ -10,16 +10,18 @@
 All other options are loose.py's. Do not run it at the same time as loose.py on one 12 GB card.
 
 What wears
-    Block 8 (the block the landscape is read after) adds to the state through two matrices, attention's o_proj and
-    the MLP's down_proj. With a unit direction c where the explorer stepped, both are changed as
+    The MLP's down_proj in block 8, the last thing written before the point where the landscape is read. With a
+    unit direction c where the explorer stepped:
         W' = (I - a c c^T) W            erode
         W' = (I + a c c^T) W            reinforce
-    and the changes compound, T <- (I -+ a c c^T) T, W' = T W. It is applied to the two layers' outputs, which is
+    and the changes compound, T <- (I -+ a c c^T) T, W' = T W. It is applied to the layer's output, which is
     the same arithmetic as editing W and leaves the weights on disk and in memory as they were.
+    (Attention's o_proj is left alone: its output feeds this MLP, so changing it would change what the MLP
+    writes and the map could no longer be updated by arithmetic.)
 
 The map moves with it, exactly
-    Both matrices only add to block 8's output, so a word's new state is its old state minus what T takes out of
-    what the two matrices wrote there. Those writes are stored once per word (one more read at the first start),
+    down_proj only adds to block 8's output, so a word's new state is its old state minus what T takes out of
+    what it wrote there. Those writes are stored once per word (one more read at the first start),
     and every dent then updates all the words by arithmetic.
 
 What stays frozen
@@ -63,7 +65,7 @@ PLAIN = ['The cat sat on the warm windowsill and watched the rain.',
 
 
 class Scar:
-    """The accumulated change T (identity at the start), hooked onto the two writers of the read block."""
+    """The accumulated change T (identity at the start), hooked onto the read block's MLP output."""
 
     def __init__(self, lm, mode, wear, recover, budget, seed=11):
         self.lm, self.mode, self.wear, self.recover, self.budget = lm, mode, wear, recover, budget
@@ -76,7 +78,7 @@ class Scar:
             self.Q = (q * np.sign(np.diag(r))).astype(np.float32)
         self._t = None                                  # T on the device, rebuilt after each change
         block = lm.layers[lm.read]
-        self.writers = (block.self_attn.o_proj, block.mlp.down_proj)
+        self.writers = (block.mlp.down_proj,)
         self.hooks = [w.register_forward_hook(self._apply) for w in self.writers]
 
     def _apply(self, mod, inp, out):
@@ -132,7 +134,7 @@ class Scar:
 
 @torch.no_grad()
 def read_writes(lm, words, batch=128):
-    """What the two writers add to block 8 at each word's last token, in "Item: <word>". float32 [n, d]."""
+    """What the MLP adds to block 8 at each word's last token, in "Item: <word>". float32 [n, d]."""
     pre = lm.prefix()
     seqs = [lm.enc(' ' + w.strip()) for w in words]
     out = np.zeros((len(seqs), lm.model.config.hidden_size), np.float32)
@@ -143,13 +145,13 @@ def read_writes(lm, words, batch=128):
 
     def grab(name):
         return lambda m, i, o: got.__setitem__(name, o[:, -1].float().cpu())
-    hooks = [block.self_attn.o_proj.register_forward_hook(grab('a')), block.mlp.down_proj.register_forward_hook(grab('m'))]
+    hooks = [block.mlp.down_proj.register_forward_hook(grab('m'))]
     try:
         for _, rows in by_len.items():
             for s0 in range(0, len(rows), batch):
                 part = rows[s0:s0 + batch]
                 lm.model.model(input_ids=torch.tensor([pre + seqs[i] for i in part], device=lm.dev), use_cache=False)
-                out[part] = (got['a'] + got['m']).numpy()
+                out[part] = got['m'].numpy()
                 done += len(part)
                 if done // 4000 != (done - len(part)) // 4000:
                     print(f'  reading what block {lm.read} writes: {done} of {len(seqs)} words', flush=True)
@@ -165,7 +167,7 @@ class Wearing(Base):
         sp = self.exp.sp
         key = hashlib.md5((getattr(self.lm.model.config, '_name_or_path', '') + str(sp.C.shape[1]) + str(self.lm.read)
                            + '|'.join(sp.words)).encode()).hexdigest()[:10]
-        path = os.path.join(self.runs, f'writes_{key}.npy')
+        path = os.path.join(self.runs, f'mlp_writes_{key}.npy')
         if os.path.exists(path):
             self.W0 = np.load(path)
         else:
