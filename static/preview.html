@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LooseQualia 3 preview</title>
+<style>
+body{margin:0;background:#0b0d16;color:#e9ecff;font:14px system-ui,sans-serif;padding:12px;text-align:center}
+img{width:100%;max-width:512px;aspect-ratio:1/1;object-fit:contain;background:#000;border-radius:8px}
+button{font:inherit;font-weight:600;padding:10px 16px;margin:6px 4px;border-radius:8px;border:1px solid #445;background:#1a1e33;color:inherit;cursor:pointer}
+#stop{background:#a3283c;border-color:#a3283c}
+</style></head><body>
+<div><b>Preview: you see it first. Do not put this window on screen.</b></div>
+<img id="view" alt="newest picture"><div id="cap"></div>
+<div id="say" style="color:#ffd9a8;font-style:italic;margin:6px 0"></div>
+<button id="stop">STOP (Esc)</button><button id="drop">Drop waiting pictures</button><button id="go">Resume</button>
+<div id="state"></div>
+<script>
+const $ = id => document.getElementById(id);
+const set = c => fetch('/guard', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(c)});
+let after = -1, queue = [];
+// every picture, in order and quicker than the show window plays them, so none reaches the screen unseen
+setInterval(() => { const f = queue.shift(); if (f) { $('view').src = f.img; $('cap').textContent = f.caption; } }, 200);
+async function poll() {
+  try {
+    const r = await (await fetch('/frames?after=' + after)).json();
+    for (const f of r.items) { after = f.i; queue.push(f); }
+    $('say').textContent = r.say ? 'its newest thought: ' + r.say : '';
+    $('state').textContent = r.guard.freeze ? 'STOPPED: the show window is not changing' : 'live';
+  } catch (e) { $('state').textContent = 'no server'; }
+  setTimeout(poll, 250);
+}
+$('stop').onclick = () => set({freeze: true, black: true});
+$('drop').onclick = () => set({drop: true});
+$('go').onclick = () => set({freeze: false, black: false, drop: true});
+addEventListener('keydown', e => { if (e.key === 'Escape') set({freeze: true, black: true}); });
+poll();
+</script></body></html>

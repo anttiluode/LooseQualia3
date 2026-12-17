@@ -1,0 +1,637 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LooseQualia 3</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,400;1,9..144,500&family=JetBrains+Mono:wght@400;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --void: #04050b;
+    --glass: rgba(12, 15, 30, 0.72);
+    --glass-2: rgba(20, 24, 46, 0.78);
+    --edge: rgba(140, 160, 255, 0.16);
+    --ink: #e9ecff;
+    --dim: #8e96c4;
+    --faint: #5b6290;
+    --voice: #ffd9a8;      /* the explorer's own words */
+    --instr: #7fe3ff;      /* the instrument: what the host reads */
+    --cross: #ffcc4d;      /* crossings */
+    --listen: #ff7ad9;     /* the listen test */
+    --you: #9dff9a;
+  }
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--void); color: var(--ink);
+    font-family: 'Manrope', system-ui, sans-serif; font-size: 14px; overflow: hidden; }
+  #app { --paint: clamp(300px, min(34vw, 100vh - 310px), 640px); position: fixed; inset: 0; padding: 12px; gap: 12px;
+    display: grid; grid-template-columns: clamp(240px, 17vw, 320px) minmax(0, 1fr) var(--paint) clamp(270px, 19vw, 350px);
+    grid-template-rows: minmax(0, 1fr); }
+  #app.big { --paint: clamp(300px, min(48vw, 100vh - 150px), 900px); }     /* bigger picture, knobs put away */
+  .col { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
+  #view { position: relative; flex: 1; min-height: 180px; overflow: hidden; border: 1px solid var(--edge);
+    border-radius: 16px; }
+  #stage { position: absolute; inset: 0; }
+  #stage canvas { display: block; }
+  #labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .lbl { position: absolute; transform: translate(-50%, -140%); white-space: nowrap; font-size: 12px;
+    color: #dfe4ff; text-shadow: 0 0 6px #000, 0 0 2px #000; letter-spacing: .02em; transition: opacity .3s; }
+  .lbl.near { font-weight: 600; }
+  .lbl.land { color: var(--instr); font-family: 'JetBrains Mono', monospace; font-size: 11.5px; }
+  .lbl.dest { color: #fff; font-weight: 700; font-size: 13px; }
+  .lbl.cross { color: var(--cross); font-family: 'JetBrains Mono', monospace; font-size: 10.5px; opacity: .85; }
+  .lbl.mark { color: var(--you); font-size: 11.5px; }
+
+  #bubble { position: absolute; max-width: 260px; pointer-events: none; font-family: 'Fraunces', serif;
+    font-style: italic; font-size: 16px; line-height: 1.35; color: var(--voice);
+    background: rgba(30, 20, 12, 0.55); border: 1px solid rgba(255, 210, 160, .25); border-radius: 14px;
+    padding: 9px 13px; transform: translate(18px, -110%); backdrop-filter: blur(6px);
+    box-shadow: 0 0 30px rgba(255, 170, 90, .12); transition: opacity .4s; }
+  #bubble:empty { opacity: 0; }
+
+  .panel { position: relative; flex: none; background: var(--glass); border: 1px solid var(--edge); border-radius: 16px;
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 12px 40px rgba(0,0,0,.45); }
+  h1 { margin: 0; font-family: 'Fraunces', serif; font-weight: 600; font-size: 28px; letter-spacing: -.01em; }
+  h2 { margin: 0 0 7px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .16em; color: var(--dim);
+    font-weight: 700; }
+
+  #title { padding: 12px 16px; }
+  #title .sub { color: var(--dim); font-size: 12.5px; margin-top: 2px; line-height: 1.4; }
+  #stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 10px; margin-top: 10px; }
+  #stats div { font-size: 11px; color: var(--dim); }
+  #stats b { display: block; font-family: 'JetBrains Mono', monospace; font-size: 17px; color: var(--ink);
+    font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  #goalbar { padding: 9px 14px; text-align: center; }
+  #goal { font-family: 'Fraunces', serif; font-size: 17px; line-height: 1.3; cursor: text; outline: none; }
+  #goal:focus { color: #fff; }
+  #goalbar:not(:hover):not(:focus-within) #chips { display: none; }
+  #chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; margin-top: 7px; }
+  .chip { font-size: 11px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--edge);
+    color: var(--dim); background: transparent; cursor: pointer; font-family: inherit; }
+  .chip:hover { color: var(--ink); border-color: rgba(160,180,255,.4); }
+
+  #mind { flex: 1; min-height: 0; padding: 14px 16px; overflow-y: auto; }
+  #mind section { margin-bottom: 14px; }
+  #thought { font-family: 'Fraunces', serif; font-style: italic; font-size: 17px; line-height: 1.38;
+    color: var(--voice); min-height: 2.6em; }
+  #doing { font-family: 'JetBrains Mono', monospace; font-size: 11.5px; color: var(--dim); margin-top: 5px; }
+  #doing b { color: var(--ink); font-weight: 600; }
+  #near { display: flex; flex-wrap: wrap; gap: 5px; }
+  #near span { font-size: 12px; padding: 2px 8px; border-radius: 8px; background: rgba(255,255,255,.06); }
+  #near span i { font-style: normal; color: var(--faint); font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; margin-left: 4px; }
+  .read { display: grid; grid-template-columns: 62px 1fr; gap: 3px 8px; font-family: 'JetBrains Mono', monospace;
+    font-size: 12.5px; }
+  .read .q { color: var(--faint); }
+  .read .a { color: var(--instr); }
+  .read .a em { color: var(--faint); font-style: normal; font-size: 11px; }
+  #ringc { width: 150px; height: 150px; float: right; margin: -4px -4px 0 8px; }
+  #felt { font-size: 12.5px; line-height: 1.45; color: #cfd5ff; }
+  #felt div { margin-bottom: 3px; }
+  #plane { font-size: 11.5px; color: var(--dim); margin-top: 4px; clear: both; }
+
+  #journal { flex: 1; min-height: 0; padding: 12px 14px; overflow-y: auto; }
+  .j { font-size: 12.5px; line-height: 1.4; padding: 5px 0 5px 10px; border-left: 2px solid var(--faint);
+    margin-bottom: 4px; }
+  .j small { display: block; color: var(--faint); font-family: 'JetBrains Mono', monospace; font-size: 10px; }
+  .j.instrument { border-color: var(--cross); }
+  .j.explorer { border-color: var(--voice); font-family: 'Fraunces', serif; font-style: italic; color: var(--voice); }
+  .j.listen { border-color: var(--listen); }
+  .j.you { border-color: var(--you); }
+
+  #controls { padding: 12px 14px; }
+  #controls .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 7px; }
+  #controls .row button.b { flex: 1 0 auto; }
+  #controls input[type=text] { flex: 1 1 120px; min-width: 0; background: rgba(255,255,255,.06); border: 1px solid var(--edge);
+    border-radius: 8px; color: var(--ink); padding: 6px 9px; font-family: inherit; font-size: 12.5px; outline: none; }
+  #controls input[type=text]:focus { border-color: rgba(160,180,255,.5); }
+  button.b { background: rgba(255,255,255,.07); border: 1px solid var(--edge); color: var(--ink);
+    border-radius: 8px; padding: 6px 10px; font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+    white-space: nowrap; }
+  button.b:hover { background: rgba(255,255,255,.13); }
+  button.b.on { background: rgba(127, 227, 255, .18); border-color: rgba(127,227,255,.5); }
+  #controls label { font-size: 11px; color: var(--dim); display: flex; align-items: center; gap: 6px; flex: 1; }
+  #controls input[type=range] { flex: 1; min-width: 0; width: 60px; accent-color: #9fb0ff; }
+
+  #log { padding: 8px 12px; font-size: 12px; line-height: 1.45; height: 118px; overflow: hidden; }
+  #log div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #b8bfe8; }
+  #log .explorer { color: var(--voice); }
+  #log .you { color: var(--you); }
+
+  #listen { display: none; padding: 12px 14px; border-color: rgba(255,122,217,.35); max-height: 34vh; overflow-y: auto; }
+  #listen.show { display: block; }
+  #listen .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 8px; }
+  #listen .cols div { font-size: 13px; line-height: 1.45; padding: 10px 12px; border-radius: 10px;
+    background: rgba(255,255,255,.04); }
+  #listen .cols div.here { background: rgba(255,122,217,.10); border: 1px solid rgba(255,122,217,.35); }
+  #listen .cols h2 { margin-bottom: 5px; }
+  #listen .close { float: right; margin-left: 8px; }
+
+  #legend { position: absolute; left: 8px; top: 8px; padding: 9px 12px; display: none; max-width: 300px; }
+  #legend.show { display: block; }
+  #legend div { font-size: 11px; display: inline-flex; align-items: center; gap: 5px; margin: 0 8px 3px 0; color: var(--dim); }
+  #legend i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  #conn { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); color: #ff9a9a; font-size: 13px; display: none; }
+
+  @media (max-width: 1200px) {        /* too narrow for four side by side: two columns, and the page scrolls */
+    html, body { overflow: auto; }
+    #app, #app.big { position: static; grid-template-columns: 1fr 1fr; grid-template-rows: none; --paint: auto; }
+    #view { flex: none; height: 46vh; }
+    #mind, #journal { flex: none; max-height: 60vh; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+<div class="col" id="c_left">
+<div id="title" class="panel">
+  <h1>LooseQualia 3</h1>
+  <div class="sub" id="sub">A frozen Qwen walks through its own concepts. FLUX paints where it stands.</div>
+  <div id="stats"></div>
+</div>
+<div id="journal" class="panel"><h2>Journal</h2><div id="jlist"></div></div>
+</div>
+<div class="col" id="c_world">
+<div id="goalbar" class="panel">
+  <h2>Research goal · click to edit · hover for ideas</h2>
+  <div id="goal" contenteditable="true" spellcheck="false"></div>
+  <div id="chips"></div>
+</div>
+<div id="view">
+  <div id="stage"></div>
+  <div id="labels"></div>
+  <div id="bubble"></div>
+  <div id="legend" class="panel"></div>
+  <div id="conn">Lost the server. Is loose.py still running?</div>
+</div>
+<div id="listen" class="panel">
+  <button class="b close" id="listenx">Close</button>
+  <h2 style="color:var(--listen)">Listen · the model talks while the explorer's spot is added to its residual stream</h2>
+  <div id="lwhere" style="font-size:13px;color:var(--dim)"></div>
+  <div class="cols">
+    <div><h2>Untouched</h2><span id="lplain"></span></div>
+    <div class="here"><h2>With this spot</h2><span id="lhere"></span></div>
+    <div><h2>Random direction, same size</h2><span id="lrand"></span></div>
+  </div>
+</div>
+<div id="log" class="panel"></div>
+</div>
+<div class="col" id="c_paint"></div>
+<div class="col" id="c_right">
+<div id="mind" class="panel">
+  <section>
+    <h2>The explorer thinks</h2>
+    <div id="thought"></div>
+    <div id="doing"></div>
+  </section>
+  <section>
+    <h2>Where it actually is · nearest concepts</h2>
+    <div id="near"></div>
+  </section>
+  <section>
+    <h2>The model, shown this exact spot, says</h2>
+    <div class="read" id="read"></div>
+  </section>
+  <section>
+    <canvas id="ringc" width="300" height="300"></canvas>
+    <h2>Felt through the heading ring</h2>
+    <div id="felt"></div>
+    <div id="plane"></div>
+  </section>
+</div>
+<div id="controls" class="panel">
+  <div class="row">
+    <button class="b" id="pause">Pause</button>
+    <button class="b cam on" data-cam="cinema">Cinema</button>
+    <button class="b cam" data-cam="orbit">Orbit</button>
+    <button class="b cam" data-cam="overview">Galaxy</button>
+    <button class="b" id="legendb">Colours</button>
+  </div>
+  <div class="row"><input type="text" id="whisper" placeholder="Whisper to the explorer (it decides)…"><button class="b" id="whisperb">Whisper</button></div>
+  <div class="row"><input type="text" id="goto" placeholder="Send it to a concept…"><button class="b" id="gob">Go</button><button class="b" id="listenb">Listen here</button></div>
+  <div class="row">
+    <label>Step <input type="range" id="speed" min="0.05" max="1.2" step="0.05" value="0.35"></label>
+    <label>Listen strength <input type="range" id="steer" min="0" max="3" step="0.1" value="1"></label>
+  </div>
+</div>
+</div>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+// WordNet top categories, each its own hue
+const LEXCOL = {'model.word': '#8fd3ff', 'model.name': '#ffb3e6', 
+  'noun.Tops':'#f4f2ff','noun.act':'#ff8a6b','noun.animal':'#ffa94d','noun.artifact':'#7fa6ff','noun.attribute':'#b79bff',
+  'noun.body':'#ff8fb3','noun.cognition':'#5ee6ff','noun.communication':'#7fd0ff','noun.event':'#ffd166','noun.feeling':'#ff5fd2',
+  'noun.food':'#ffbf69','noun.group':'#4fd1b5','noun.location':'#7be07b','noun.motive':'#ff6f91','noun.object':'#e0c9a6',
+  'noun.person':'#ffc2a1','noun.phenomenon':'#c77dff','noun.plant':'#b5e655','noun.possession':'#ffe66d','noun.process':'#5ff2d0',
+  'noun.quantity':'#9aa8c7','noun.relation':'#8c7dff','noun.shape':'#9ff5c8','noun.state':'#d3a6ff','noun.substance':'#e6b35c',
+  'noun.time':'#a8d8ff'};
+
+// ------------------------------------------------------------------ scene
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(400, 300);
+renderer.setClearColor(0x04050b);
+$('stage').appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x04050b, 0.0032);
+const camera = new THREE.PerspectiveCamera(55, 4 / 3, 0.1, 4000);
+camera.position.set(0, 60, 260);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.07;
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(400, 300), 0.62, 0.42, 0.22);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+let viewW = 400, viewH = 300;
+new ResizeObserver(() => {
+  viewW = Math.max($('view').clientWidth, 1); viewH = Math.max($('view').clientHeight, 1);
+  camera.aspect = viewW / viewH; camera.updateProjectionMatrix();
+  renderer.setSize(viewW, viewH); composer.setSize(viewW, viewH);
+}).observe($('view'));
+
+// far dust, for depth
+{
+  const n = 2600, pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const r = 700 + Math.random() * 1300, t = Math.random() * Math.PI * 2, p = Math.acos(2 * Math.random() - 1);
+    pos.set([r * Math.sin(p) * Math.cos(t), r * Math.cos(p), r * Math.sin(p) * Math.sin(t)], i * 3);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  scene.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0x5a6aa0, size: 1.4, sizeAttenuation: false,
+    transparent: true, opacity: .55, fog: false })));
+}
+
+const starMat = new THREE.ShaderMaterial({
+  uniforms: { uPix: { value: renderer.getPixelRatio() }, uTime: { value: 0 } },
+  vertexShader: `uniform float uPix; uniform float uTime; attribute float size; attribute vec3 acol; attribute float tw;
+    varying vec3 vC; varying float vA;
+    void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv;
+      float s = size * (0.85 + 0.15 * sin(uTime * 1.3 + tw * 6.283));
+      gl_PointSize = s * uPix * (260.0 / max(-mv.z, 1.0)); vC = acol; vA = clamp(1.5 - (-mv.z) / 520.0, 0.18, 1.0); }`,
+  fragmentShader: `varying vec3 vC; varying float vA;
+    void main(){ vec2 c = gl_PointCoord - 0.5; float d = length(c); if (d > 0.5) discard;
+      float core = smoothstep(0.5, 0.0, d); float a = core * core; gl_FragColor = vec4(vC * (0.35 + 0.9 * a), a * vA); }`,
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+});
+
+let L = null, stars = null, baseSize = null, baseCol = null, P = null;
+const labelPool = [], labelsEl = $('labels');
+function label(i) {
+  while (labelPool.length <= i) { const d = document.createElement('div'); d.className = 'lbl'; labelsEl.appendChild(d); labelPool.push(d); }
+  return labelPool[i];
+}
+
+// ------------------------------------------------------------------ the explorer
+const ex = new THREE.Group(); scene.add(ex);
+const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.1, 2), new THREE.MeshBasicMaterial({ color: 0xd9a56a }));
+ex.add(core);
+const halo = new THREE.Mesh(new THREE.SphereGeometry(2.4, 24, 16), new THREE.MeshBasicMaterial({ color: 0xff9a4d,
+  transparent: true, opacity: .09, blending: THREE.AdditiveBlending, depthWrite: false }));
+ex.add(halo);
+const RING_R = 6.5, NB = 64;
+const beadGeo = new THREE.SphereGeometry(0.22, 8, 6);
+const beads = new THREE.InstancedMesh(beadGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }), NB);
+beads.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+ex.add(beads);
+const ringLine = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(
+  Array.from({ length: 96 }, (_, i) => new THREE.Vector3(Math.cos(i / 96 * 6.283) * RING_R, 0, Math.sin(i / 96 * 6.283) * RING_R))),
+  new THREE.LineBasicMaterial({ color: 0x6f7cff, transparent: true, opacity: .3 }));
+const ringFrame = new THREE.Group(); ringFrame.add(ringLine); ex.add(ringFrame);
+const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.7, 2.4, 14), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+ringFrame.add(arrow);
+const landDots = []; // markers on the ring for landmarks
+for (let i = 0; i < 5; i++) {
+  const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), new THREE.MeshBasicMaterial({ color: 0x7fe3ff }));
+  m.visible = false; ringFrame.add(m); landDots.push(m);
+}
+const threadMat = new THREE.LineDashedMaterial({ color: 0x7fe3ff, dashSize: 1.2, gapSize: 1.0, transparent: true, opacity: .55 });
+const threads = Array.from({ length: 5 }, () => {
+  const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), threadMat.clone());
+  l.visible = false; scene.add(l); return l;
+});
+
+// trail
+const TMAX = 320;
+const trailGeo = new THREE.BufferGeometry();
+trailGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TMAX * 3), 3));
+trailGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(TMAX * 3), 3));
+const trail = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: .9,
+  blending: THREE.AdditiveBlending }));
+scene.add(trail);
+
+// destination reticle
+const dest = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.18, 8, 48), new THREE.MeshBasicMaterial({ color: 0xffffff,
+  transparent: true, opacity: .8 }));
+dest.visible = false; scene.add(dest);
+
+// crossings and markers
+const crossGeo = new THREE.OctahedronGeometry(0.9);
+const crossMeshes = new Map();
+const markMeshes = new Map();
+
+// ------------------------------------------------------------------ data
+let S = null, shown = new THREE.Vector3(), haveShown = false, lastListenKey = '';
+const tmp = new THREE.Vector3();
+
+async function getLayout() {
+  L = await (await fetch('/layout')).json();
+  const n = L.words.length;
+  P = new Float32Array(L.p);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+  baseCol = new Float32Array(n * 3); baseSize = new Float32Array(n);
+  const tw = new Float32Array(n), c = new THREE.Color();
+  for (let i = 0; i < n; i++) {
+    c.set(LEXCOL[L.lexnames[L.lex[i]]] || '#ffffff');
+    baseCol.set([c.r * .8, c.g * .8, c.b * .8], i * 3);
+    baseSize[i] = 1.15 + 1.9 * Math.pow(1 - i / n, 3) + Math.random() * .45;   // common words a little bigger
+    tw[i] = Math.random();
+  }
+  g.setAttribute('acol', new THREE.BufferAttribute(baseCol.slice(), 3));
+  g.setAttribute('size', new THREE.BufferAttribute(baseSize.slice(), 1));
+  g.setAttribute('tw', new THREE.BufferAttribute(tw, 1));
+  stars = new THREE.Points(g, starMat); scene.add(stars);
+  const path = L.model || 'tiny test model';
+  const mname = esc(/FLUX\.2-klein/i.test(path) ? "FLUX.2 klein's Qwen3 4B" : path.split(/[\\/]/).pop());
+  $('sub').innerHTML = `<b>${mname}</b> walking through <b>${mname}</b>: ` +
+    `${n.toLocaleString()} concepts as the residual stream holds them after block ${L.block}. The explorer and the landscape are the same frozen weights.`;
+  $('chips').innerHTML = L.goals.map(g => `<button class="chip">${esc(g)}</button>`).join('');
+  $('chips').querySelectorAll('.chip').forEach(b => b.onclick = () => cmd({ op: 'goal', text: b.textContent }));
+  $('legend').innerHTML = L.lexnames.map(x => `<div><i style="background:${LEXCOL[x]}"></i>${esc(x.replace('noun.', ''))}</div>`).join('');
+}
+
+async function cmd(c) {
+  await fetch('/cmd', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c) });
+}
+
+async function poll() {
+  try {
+    S = await (await fetch('/state')).json();
+    $('conn').style.display = 'none';
+    render();
+  } catch (e) { $('conn').style.display = 'block'; }
+  setTimeout(poll, 380);
+}
+
+// ------------------------------------------------------------------ panels
+let goalEditing = false;
+$('goal').addEventListener('focus', () => goalEditing = true);
+$('goal').addEventListener('blur', () => { goalEditing = false; });
+$('goal').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); cmd({ op: 'goal', text: $('goal').textContent }); $('goal').blur(); } });
+
+function answers(q) {
+  const r = S.read?.[q]; if (!r) return '';
+  const cal = (r.cal || []).map(x => x[0]), raw = (r.raw || []).map(x => x[0]);
+  return `${esc(cal.slice(0, 3).join(' · ') || '—')} <em title="plain top answers">(${esc(raw.slice(0, 2).join(', '))})</em>`;
+}
+
+function render() {
+  const st = S.stats;
+  $('stats').innerHTML = [['decisions', st.decisions], ['steps', st.steps], ['places', S.places],
+    ['crossings', st.crossings], ['listens', st.listens], ['not understood', st.unparsed]]
+    .map(([k, v]) => `<div><b>${v}</b>${k}</div>`).join('');
+  if (!goalEditing && $('goal').textContent !== S.goal) $('goal').textContent = S.goal;
+  $('thought').textContent = S.thought ? `“${S.thought}”` : '…';
+  $('doing').innerHTML = `now: <b>${esc(S.doing)}</b>${S.dest ? ` · heading for <b>${esc(S.dest.label)}</b>` : ''}`;
+  $('near').innerHTML = S.near.map(n => `<span>${esc(n.w)}<i>${n.cos.toFixed(2)}</i></span>`).join('');
+  $('read').innerHTML = `<span class="q">name</span><span class="a">${answers('name')}</span>` +
+    `<span class="q">kind</span><span class="a">${answers('kind')}</span>` +
+    `<span class="q">means</span><span class="a">${answers('mean')}</span>`;
+  $('felt').innerHTML = S.landmarks.map(l => `<div>${esc(l.felt)}</div>`).join('') || '<div>nothing yet</div>';
+  $('plane').textContent = `Plane: forward was toward “${S.facing}”, right is toward “${S.toward}”.`;
+  $('bubble').textContent = S.thought || '';
+  $('pause').textContent = S.paused ? 'Resume' : 'Pause';
+  drawRing2d();
+
+  $('jlist').innerHTML = S.journal.slice().reverse().map(j =>
+    `<div class="j ${j.who}"><small>${j.who === 'instrument' ? 'crossing' : j.who} · step ${j.n} · near ${esc(j.where)}</small>${esc(j.text)}</div>`).join('');
+  $('log').innerHTML = S.events.slice(-6).reverse().map(e => `<div class="${e.who}">${esc(e.text)}</div>`).join('');
+
+  const li = S.listens[S.listens.length - 1];
+  if (li) {
+    const key = li.n + li.where + li.here;
+    if (key !== lastListenKey) {
+      lastListenKey = key;
+      $('lwhere').textContent = `Near “${li.where}”, strength ${li.strength} × the median word length, same prompt, greedy.`;
+      $('lplain').textContent = li.plain; $('lhere').textContent = li.here; $('lrand').textContent = li.random;
+      $('listen').classList.add('show');
+    }
+  }
+
+  // stars: brighten what is near
+  if (stars) {
+    const sz = stars.geometry.attributes.size, col = stars.geometry.attributes.acol;
+    sz.array.set(baseSize); col.array.set(baseCol);
+    S.near.forEach((n, k) => {
+      sz.array[n.i] = 6.5 - k * .45;
+      col.array.set([1, .96, .86], n.i * 3);
+    });
+    sz.needsUpdate = true; col.needsUpdate = true;
+  }
+
+  // trail
+  const tp = trailGeo.attributes.position.array, tc = trailGeo.attributes.color.array, T = S.trail;
+  const m = Math.min(T.length, TMAX);
+  for (let i = 0; i < m; i++) {
+    const p = T[T.length - m + i], f = i / Math.max(m - 1, 1);
+    tp.set(p, i * 3); tc.set([1.0 * f + .1, .62 * f + .05, .3 * f + .15], i * 3);
+  }
+  trailGeo.setDrawRange(0, m); trailGeo.attributes.position.needsUpdate = true; trailGeo.attributes.color.needsUpdate = true;
+
+  if (S.dest) { dest.visible = true; dest.position.fromArray(S.dest.pos); } else dest.visible = false;
+
+  for (const c of S.crossings) {
+    const k = c.n + ':' + c.to;
+    if (!crossMeshes.has(k)) {
+      const mm = new THREE.Mesh(crossGeo, new THREE.MeshBasicMaterial({ color: 0xffcc4d }));
+      mm.position.fromArray(c.pos); mm.userData = c; scene.add(mm); crossMeshes.set(k, mm);
+    }
+  }
+  for (const mk of S.markers) {
+    if (!markMeshes.has(mk.name)) {
+      const mm = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 7, 6), new THREE.MeshBasicMaterial({ color: 0x9dff9a }));
+      mm.userData = mk; scene.add(mm); markMeshes.set(mk.name, mm);
+    }
+    markMeshes.get(mk.name).position.fromArray(mk.pos).add(new THREE.Vector3(0, 3.5, 0));
+  }
+}
+
+function drawRing2d() {
+  // the felt sense, body frame: heading up, right is clockwise
+  const cv = $('ringc'), g = cv.getContext('2d'), W = cv.width, c = W / 2, R = W * .3;
+  g.clearRect(0, 0, W, W);
+  const act = S.ring, n = act.length, h = S.heading;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 - h - Math.PI / 2;   // neuron's preferred angle, drawn relative to heading
+    const v = act[i];
+    g.beginPath(); g.arc(c + Math.cos(a) * R, c + Math.sin(a) * R, 3 + 5 * v, 0, 7);
+    g.fillStyle = `rgba(${150 + 105 * v},${170 + 60 * v},255,${.18 + .82 * v})`; g.fill();
+  }
+  g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(c, c); g.lineTo(c, c - R * .7); g.stroke();
+  g.beginPath(); g.moveTo(c - 9, c - R * .55); g.lineTo(c, c - R * .75); g.lineTo(c + 9, c - R * .55); g.stroke();
+  g.font = '600 20px Manrope, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const used = [];
+  for (const l of S.landmarks) {
+    const a = l.ego - Math.PI / 2, rr = R * (0.55 + 0.45 * l.inplane);
+    const dup = used.filter(u => Math.abs(Math.atan2(Math.sin(u - a), Math.cos(u - a))) < 0.35).length; used.push(a);
+    g.globalAlpha = .35 + .65 * l.inplane;
+    g.fillStyle = '#7fe3ff'; g.beginPath(); g.arc(c + Math.cos(a) * rr, c + Math.sin(a) * rr, 6, 0, 7); g.fill();
+    const lr = R * 1.2 + dup * 22; g.fillText(l.label.slice(0, 12), c + Math.cos(a) * lr, c + Math.sin(a) * lr);
+  }
+  g.globalAlpha = 1;
+}
+
+// ------------------------------------------------------------------ the ring in 3D
+// The ring is drawn in the 3D plane through the explorer, the star it last turned toward, and the star it
+// faced before: its "toward" mark points at that star. The real plane lives in 2048 dimensions; this is a picture.
+const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), nrm = new THREE.Vector3();
+const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+function updateRing3d() {
+  if (!S) return;
+  const toward = S.landmarks.find(l => l.label === S.toward) || S.landmarks[0];
+  const other = S.landmarks.find(l => l !== toward);
+  if (toward) e1.fromArray(toward.pos).sub(shown); else e1.set(1, 0, 0);
+  if (e1.lengthSq() < 1e-6) e1.set(1, 0, 0);
+  e1.normalize();
+  if (other) e2.fromArray(other.pos).sub(shown); else e2.set(0, 1, 0);
+  e2.addScaledVector(e1, -e2.dot(e1));
+  if (e2.lengthSq() < 1e-6) { e2.set(0, 1, 0).addScaledVector(e1, -e1.y); }
+  e2.normalize(); nrm.crossVectors(e2, e1).normalize();   // (e1, nrm, e2) is a right-handed basis
+  // ring frame: x = e1, z = e2 (ring geometry lies in x-z), y = normal
+  mtx.makeBasis(e1, nrm, e2); ringFrame.quaternion.setFromRotationMatrix(mtx);
+  const worldToward = toward ? S.heading + toward.ego : 0;
+  const ang = w => w - worldToward;      // angle on the drawn ring
+  const ha = ang(S.heading);
+  arrow.position.set(Math.cos(ha) * (RING_R - 1.6), 0, Math.sin(ha) * (RING_R - 1.6));
+  arrow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(Math.cos(ha), 0, Math.sin(ha)));
+  const act = S.ring, col = new THREE.Color();
+  for (let i = 0; i < NB; i++) {
+    const a = ang(i / NB * Math.PI * 2), v = act[i] ?? 0;
+    const p = new THREE.Vector3(Math.cos(a) * RING_R, 0, Math.sin(a) * RING_R).applyQuaternion(ringFrame.quaternion);
+    sc.setScalar(0.45 + 1.8 * v); mtx.compose(p, q.identity(), sc); beads.setMatrixAt(i, mtx);
+    col.setRGB(.18 + .82 * v, .22 + .7 * v, .5 + .5 * v); beads.setColorAt(i, col);
+  }
+  beads.instanceMatrix.needsUpdate = true; if (beads.instanceColor) beads.instanceColor.needsUpdate = true;
+  S.landmarks.slice(0, 5).forEach((l, k) => {
+    const a = ang(S.heading + l.ego), d = landDots[k];
+    d.visible = true; d.position.set(Math.cos(a) * (RING_R + 1.2), 0, Math.sin(a) * (RING_R + 1.2));
+    d.material.opacity = .4 + .6 * l.inplane;
+    const th = threads[k]; th.visible = true;
+    th.geometry.setFromPoints([shown.clone(), new THREE.Vector3().fromArray(l.pos)]); th.computeLineDistances();
+    th.material.opacity = .2 + .6 * l.inplane;
+  });
+  for (let k = S.landmarks.length; k < 5; k++) { landDots[k].visible = false; threads[k].visible = false; }
+}
+
+// ------------------------------------------------------------------ cameras
+let camMode = 'cinema';
+document.querySelectorAll('.cam').forEach(b => b.onclick = () => setCam(b.dataset.cam));
+function setCam(m) {
+  camMode = m;
+  document.querySelectorAll('.cam').forEach(b => b.classList.toggle('on', b.dataset.cam === m));
+  if (m === 'overview') { controls.target.set(0, 0, 0); }
+}
+controls.addEventListener('start', () => { if (camMode === 'cinema') setCam('orbit'); });
+
+$('pause').onclick = () => cmd({ op: S?.paused ? 'resume' : 'pause' });
+$('legendb').onclick = () => $('legend').classList.toggle('show');
+$('whisperb').onclick = () => { const v = $('whisper').value.trim(); if (v) { cmd({ op: 'whisper', text: v }); $('whisper').value = ''; } };
+$('whisper').onkeydown = e => { if (e.key === 'Enter') $('whisperb').click(); };
+$('gob').onclick = () => { const v = $('goto').value.trim(); if (v) { cmd({ op: 'go', a: v }); $('goto').value = ''; } };
+$('goto').onkeydown = e => { if (e.key === 'Enter') $('gob').click(); };
+$('listenb').onclick = () => cmd({ op: 'listen' });
+$('listenx').onclick = () => $('listen').classList.remove('show');
+$('speed').oninput = e => cmd({ op: 'speed', value: +e.target.value });
+$('steer').oninput = e => cmd({ op: 'steer', value: +e.target.value });
+
+// ------------------------------------------------------------------ frame loop
+const clock = new THREE.Clock();
+const lastShown = new THREE.Vector3();
+function frame() {
+  requestAnimationFrame(frame);
+  const t = clock.getElapsedTime();
+  starMat.uniforms.uTime.value = t;
+  if (S) {
+    tmp.fromArray(S.pos);
+    if (!haveShown) { shown.copy(tmp); haveShown = true; controls.target.copy(shown); }
+    lastShown.copy(shown);
+    shown.lerp(tmp, 0.08);
+    ex.position.copy(shown);
+    core.rotation.y = t * .8; core.rotation.x = t * .5;
+    halo.scale.setScalar(1 + .12 * Math.sin(t * 3));
+    updateRing3d();
+    dest.lookAt(camera.position); dest.scale.setScalar(1 + .15 * Math.sin(t * 4));
+    for (const mm of crossMeshes.values()) { mm.rotation.y = t; mm.scale.setScalar(.8 + .25 * Math.sin(t * 2 + mm.userData.n)); }
+
+    if (camMode === 'cinema') {
+      const a = t * 0.06, r = 42 + 10 * Math.sin(t * .05);
+      const want = new THREE.Vector3(shown.x + Math.cos(a) * r, shown.y + 12 + 6 * Math.sin(t * .07), shown.z + Math.sin(a) * r);
+      camera.position.lerp(want, 0.03); controls.target.lerp(shown, 0.08);
+    } else if (camMode === 'orbit') {
+      const d = shown.clone().sub(lastShown); camera.position.add(d); controls.target.add(d);
+    } else if (camMode === 'overview') {
+      camera.position.lerp(new THREE.Vector3(Math.cos(t * .03) * 300, 90, Math.sin(t * .03) * 300), 0.02);
+      controls.target.lerp(new THREE.Vector3(0, 0, 0), 0.05);
+    }
+  }
+  controls.update();
+  composer.render();
+  placeLabels();
+}
+
+function project(v) {
+  tmp.copy(v).project(camera);
+  if (tmp.z > 1 || tmp.z < -1) return null;
+  return [(tmp.x + 1) / 2 * viewW, (1 - tmp.y) / 2 * viewH];
+}
+
+function placeLabels() {
+  if (!S || !P) return;
+  let k = 0;
+  const put = (pos, text, cls) => {
+    const s = project(pos); const d = label(k++);
+    if (!s) { d.style.opacity = 0; return; }
+    d.className = 'lbl ' + cls; d.textContent = text; d.style.opacity = 1;
+    d.style.left = s[0] + 'px'; d.style.top = s[1] + 'px';
+  };
+  const v = new THREE.Vector3();
+  S.near.forEach(n => put(v.set(P[n.i * 3], P[n.i * 3 + 1], P[n.i * 3 + 2]).clone(), n.w, 'near'));
+  S.landmarks.filter(l => !S.markers.some(m => m.name === l.label))
+    .forEach(l => put(new THREE.Vector3().fromArray(l.pos), l.label, S.dest && l.label === S.dest.label ? 'dest' : 'land'));
+  S.crossings.slice(-8).forEach(c => put(new THREE.Vector3().fromArray(c.pos), `${c.from} → ${c.to}`, 'cross'));
+  S.markers.forEach(m => put(new THREE.Vector3().fromArray(m.pos).add(new THREE.Vector3(0, 7.5, 0)), '⚑ ' + m.name, 'mark'));
+  for (let i = k; i < labelPool.length; i++) labelPool[i].style.opacity = 0;
+  const b = project(shown);
+  const bub = $('bubble');
+  if (b) { bub.style.left = b[0] + 'px'; bub.style.top = b[1] + 'px'; bub.style.display = 'block'; }
+  else bub.style.display = 'none';
+}
+
+await getLayout();
+poll();
+frame();
+</script>
+<script src="/picture.js"></script>
+</body>
+</html>

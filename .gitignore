@@ -1,0 +1,4 @@
+runs/
+*.png
+__pycache__/
+*.pyc
