@@ -40,8 +40,16 @@ Two fixes to the walk
     The same BRIDGE twice in a row is not walked (it went out and straight back); it steps forward instead.
 
 What stays frozen
-    The ruler (the original map and its centre), what the model "calls" a spot, and the painter's reading of Qwen.
-    The explorer's own thinking, LISTEN, newly read concepts and the walking map are worn.
+    The ruler (the original map and its centre) and what the model "calls" a spot.
+    The explorer's own thinking, LISTEN, newly read concepts, the walking map and the painter's Qwen are worn
+    (--paint-frozen paints with the unworn one). A painted spot is written after block 8, so with --layers 0-8
+    the worn map shows in the pictures through where the spot is; the "word" and "thought" sources also show the
+    worn reading of the words themselves.
+
+On the page
+    python3.13 loose2.py --per-leg 1        then http://127.0.0.1:8031 (loose.py's page, unchanged)
+    The wear shows in the event log. The galaxy's stars keep their first places; the explorer's dot and its
+    nearest words follow the worn map. No probes run on the page unless --probe-every is given.
 
 What is measured (trip.json, every --probe-every legs)
     concepts: for the places it visited most and for as many places far from all of them, how much the worn model
@@ -80,7 +88,7 @@ from space import unit
 Base = loose.Loose
 MODES = ('off', 'erode', 'random', 'reinforce')
 OPT = argparse.Namespace(mode='erode', wear=0.2, recover=0.05, budget=1.15, scar=None, probe_every=5, no_paint=False,
-                         layers=None, reread=5, rotate=None, greedy=False, walk_seed=0, tag='')
+                         layers=None, reread=5, rotate=None, greedy=False, walk_seed=0, tag='', paint_frozen=False)
 LAYERS = '0-8'      # the default: wear the first nine blocks, so the map itself moves
 # n't stems the tokenizer holds as words ("shouldn" in "shouldn't")
 NT = {'didn', 'doesn', 'wasn', 'weren', 'aren', 'isn', 'couldn', 'wouldn', 'shouldn', 'hadn', 'hasn', 'mustn',
@@ -364,7 +372,7 @@ class Wearing(Base):
         act = exp.act
 
         def guarded(a, by):
-            if a.get('op') == 'bridge' and exp.last_actions and exp.describe(a) == exp.last_actions[-1]:
+            if by == 'explorer' and a.get('op') == 'bridge' and exp.last_actions and exp.describe(a) == exp.last_actions[-1]:
                 exp.recent.append(f'You just walked the road from "{a["a"]}" to "{a["b"]}". Walking it again '
                                   f'teaches nothing new, so you only stepped forward. Choose another place.')
                 exp.event('(the same road twice in a row: one step forward instead)', 'world')
@@ -417,11 +425,14 @@ class Wearing(Base):
     def paint(self, walked):
         if OPT.no_paint:                                # no FLUX, so the eye has nothing to look at
             return
-        with self.scar.off():
-            super().paint(walked)
+        if OPT.paint_frozen:
+            with self.scar.off():
+                return super().paint(walked)
+        return super().paint(walked)
 
     def record(self, began, goal, knobs, here, who, action, spots, heard, unread, held):
         leg = super().record(began, goal, knobs, here, who, action, spots, heard, unread, held)
+        self.lens.swap.use(self.lens.encoder)          # painting left FLUX on the card and Qwen in RAM
         spot = self.exp.body.p.copy()
         steps = [w['p'] for w in self.walked] or [spot]      # standing still wears the ground too
         began_wear = time.time()
@@ -553,6 +564,7 @@ class Wearing(Base):
     def wander(self, minutes=0, legs=0):
         torch.manual_seed(OPT.walk_seed)                # the dice of the explorer's sampling
         super().wander(minutes, legs)
+        self.lens.swap.use(self.lens.encoder)
         if self.trip.legs and self.map_moves and not self.exact and self.map_read_at < self.trip.legs[-1]['n']:
             self.follow(self.trip.legs[-1]['n'], force=True)
         if self.trip.legs:
@@ -608,12 +620,16 @@ def main(argv=None):
     ap.add_argument('--greedy', action='store_true', help='the explorer always takes its likeliest words')
     ap.add_argument('--walk-seed', type=int, default=0, help='the dice of the explorer when not greedy')
     ap.add_argument('--tag', default='', help='name the run folder with this instead of the mode')
-    ap.add_argument('--probe-every', type=int, default=OPT.probe_every)
+    ap.add_argument('--probe-every', type=int, default=None,
+                    help='measure every N legs (default 5 headless, 0 on the page: each probe pauses 20-60 s)')
+    ap.add_argument('--paint-frozen', action='store_true', help='paint with the unworn Qwen')
     ap.add_argument('--no-paint', action='store_true', help='walk and wear only: no pictures and no eye')
     ap.add_argument('--arms', help='headless only: several modes one after another, e.g. off,erode,random')
     ap.add_argument('--compare', metavar='SCAR', help='headless only: no scar, the scar and the rotated scar')
     ap.add_argument('--seeds', default='', help='with --compare: dice for sampled walks besides the greedy one, e.g. 1,2')
     own, rest = ap.parse_known_args(argv)
+    if own.probe_every is None:
+        own.probe_every = OPT.probe_every if '--headless' in rest else 0
     if '-h' in rest or '--help' in rest:
         print(__doc__)
         ap.print_help()
@@ -677,7 +693,7 @@ def main(argv=None):
         print(f'Written: {path}')
         return
     for name in ('mode', 'wear', 'recover', 'budget', 'scar', 'probe_every', 'no_paint', 'layers', 'reread', 'rotate',
-                 'greedy', 'walk_seed', 'tag'):
+                 'greedy', 'walk_seed', 'tag', 'paint_frozen'):
         setattr(OPT, name, getattr(own, name))
     OPT.wear = float(np.clip(OPT.wear, 0.0, 0.5))
     if OPT.rotate and not OPT.scar:
