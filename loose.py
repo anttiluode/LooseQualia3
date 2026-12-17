@@ -1,8 +1,8 @@
 """LooseQualia 3: a frozen Qwen walks through its own concepts, FLUX paints where it stands, and an eye
 looks at the painting and moves it.
 
-    python3.13 loose.py              starts loose2.py (the main explorer): http://127.0.0.1:8031
-    python3.13 loose.py --mode off   the same without wearing the model
+    python3.13 loose.py              then open http://127.0.0.1:8030
+    python3.13 loose.py --headless --minutes 60     no page: it wanders alone and writes trip.json
     python3.13 loose.py --tiny       random tiny models, to check the plumbing without downloads
 
 One Qwen (the 4B text encoder of FLUX.2 klein) is the landscape, the explorer's mind and the reader for the
@@ -584,5 +584,4 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    import loose2       # the main explorer: this page and walk, with footprints in the model
-    loose2.main()
+    main()

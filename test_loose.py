@@ -205,6 +205,16 @@ class LooseQualia(unittest.TestCase):
         self.assertEqual(app.new_frames(-1)['items'], [])
         self.assertEqual(app.set_guard(dict(freeze=False, black=False))['guard']['drop'], app.count - 1)
 
+    def test_the_galaxy_shows_only_the_latest_trip(self):
+        app = self.app
+        for i in (5, 9):
+            app.exp.queue.append(dict(op='go', a=app.exp.sp.words[i]))
+            app.leg()
+        state, whole = app.state(), app.exp.state()
+        self.assertLess(len(state['trail']), len(whole['trail']))
+        self.assertIs(state['trail'][0], app.trip_from[0])
+        self.assertTrue(all(c['n'] > app.trip_from[1] for c in state['crossings']))
+
     def test_server(self):
         srv = ThreadingHTTPServer(('127.0.0.1', 0), loose.handler(self.app))
         threading.Thread(target=srv.serve_forever, daemon=True).start()
