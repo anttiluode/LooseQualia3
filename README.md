@@ -105,10 +105,15 @@ explorer walks in and the mind that decides where to go.
   The later layers process it and FLUX paints the result. No word is chosen for it.
 
 The two do not fit in 12 GB together, so they take turns: the explorer makes one decision and walks a leg,
-then the card goes to FLUX, which paints the steps of that leg.
+then the card goes to FLUX, which paints the trip.
 
-The galaxy positions are a PCA of this model's own word states. The line and the crossing diamonds on it show the
-latest trip only: from the last concept to the current one.
+**What gets painted** is the straight line from the concept where the leg began to the one where it ended, with
+**images between** evenly spaced on it (6 unless you change it). The steps and the eye's detours on the way are not
+painted. A leg that does not move paints nothing. The same seed and the same start give the same pictures again;
+change `--start` or `--seed` for others.
+
+The galaxy positions are a PCA of this model's own word states. The line on it is the trip being painted, from the
+last concept to the current one.
 
 ## The controls
 
@@ -118,7 +123,7 @@ latest trip only: from the last concept to the current one.
 | paint: the nearest word | `a photograph of <word>`, for comparison |
 | paint: what it thinks | the explorer's last sentence as the prompt |
 | sealed | the slots after the words are replaced with those of an empty prompt, so only the words carry the meaning |
-| in-betweens | extra pictures between two steps |
+| images between | pictures between the two ends of a trip, 0 to 60 |
 | knob: words | contrast on what FLUX reads. 1 changes nothing, 0 leaves one direction |
 | knob: picture | the same contrast inside FLUX's double-stream blocks |
 | knob: its mind | the same contrast on the prompt the explorer reads before it decides |
@@ -166,7 +171,7 @@ shown. "Save film" uses those files, so look through them before sharing a film.
 
 ## Options
 
-`--size 768` (bigger is slower), `--seed`, `--per-leg`, `--goal`, `--start`, `--port`, `--no-browser`,
+`--size 768` (bigger is slower), `--seed`, `--goal`, `--start`, `--port`, `--no-browser`,
 `--no-filter` (without it the program refuses to start if the filter cannot load).
 
 `--tiny` runs random tiny models, to check the plumbing without any download. `python -m unittest test_loose`

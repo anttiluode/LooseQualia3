@@ -21,7 +21,7 @@ class LooseQualia(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.dir = tempfile.TemporaryDirectory()
-        cls.app = loose.Loose(tiny.lens(), size=128, per_leg=3, limit=200, runs=cls.dir.name, words='wordnet')
+        cls.app = loose.Loose(tiny.lens(), size=128, limit=200, runs=cls.dir.name, words='wordnet')
 
     @classmethod
     def tearDownClass(cls):
@@ -205,15 +205,23 @@ class LooseQualia(unittest.TestCase):
         self.assertEqual(app.new_frames(-1)['items'], [])
         self.assertEqual(app.set_guard(dict(freeze=False, black=False))['guard']['drop'], app.count - 1)
 
-    def test_the_galaxy_shows_only_the_latest_trip(self):
+    def test_it_paints_the_straight_trip_between_the_last_two_concepts(self):
         app = self.app
-        for i in (5, 9):
-            app.exp.queue.append(dict(op='go', a=app.exp.sp.words[i]))
-            app.leg()
-        state, whole = app.state(), app.exp.state()
-        self.assertLess(len(state['trail']), len(whole['trail']))
-        self.assertIs(state['trail'][0], app.trip_from[0])
-        self.assertTrue(all(c['n'] > app.trip_from[1] for c in state['crossings']))
+        app.set_knob(dict(source='spot', per_step=4, eye='off'))
+        app.exp.queue.append(dict(op='go', a=app.exp.sp.words[5]))
+        app.leg()
+        start = app.exp.body.p.copy()
+        app.exp.queue.append(dict(op='go', a=app.exp.sp.words[90]))
+        app.leg()
+        a, b = app.road
+        self.assertTrue(np.allclose(a, start))
+        self.assertTrue(np.allclose(b, app.exp.body.p))
+        self.assertEqual(len(app.trip.legs[-1]['pictures']), 5)       # 4 between and the end; the start was up
+        self.assertTrue(np.allclose(app.last_spot, b))
+        state = app.state()
+        self.assertTrue(np.allclose(state['trail'][0], app.exp.sp.to3d(a)))
+        self.assertTrue(np.allclose(state['trail'][-1], app.exp.sp.to3d(b)))
+        app.set_knob(dict(per_step=1))
 
     def test_server(self):
         srv = ThreadingHTTPServer(('127.0.0.1', 0), loose.handler(self.app))

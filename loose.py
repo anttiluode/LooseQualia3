@@ -59,7 +59,7 @@ def broken(text):
 
 
 class Loose:
-    def __init__(self, lens, picture_filter=None, fence=None, size=512, seed=42, per_leg=7, limit=None,
+    def __init__(self, lens, picture_filter=None, fence=None, size=512, seed=42, limit=None,
                  goal=GOALS[0], start='thought', runs=os.path.join(HERE, 'runs'), eye_loader=eye.load_siglip,
                  names=False, more=100000, words='model', harvest_checks=None):
         self.lens, self.filter, self.fence = lens, picture_filter, fence or painter.Fence()
@@ -77,23 +77,24 @@ class Loose:
         clean = space.clean
         space.clean = lambda c: '' if self.fence.blocked(c) else clean(c)
         self.exp = Expedition(self.lm, space, goal=goal, start=start, step_delay=0.0)
-        self.knob = dict(source='spot', words=1.0, picture=1.0, mind=1.0, sealed=True, per_step=1, restless=False,
+        self.knob = dict(source='spot', words=1.0, picture=1.0, mind=1.0, sealed=True, per_step=6, restless=False,
                          eye='off', eye_moves='turn', pull=0.5, boredom=0.5)
         self.eye, self.eye_loader, self.runs = None, eye_loader, runs
         self.to_see, self.lately, self.saw = None, None, ''   # newest painting; slow trace of where it was
-        self.size, self.seed, self.per_leg = size, seed, per_leg
+        self.size, self.seed = size, seed
         self.folder = os.path.join(runs, time.strftime('%Y%m%d-%H%M%S'))
         os.makedirs(self.folder, exist_ok=True)
         self.lock = threading.Lock()
         self.frames, self.count, self.skipped = [], 0, 0
         self.guard = dict(freeze=False, black=False, drop=-1, stops=0)    # drop: nothing up to this frame may be shown
-        self.cursor = None              # (spot being painted, steps of the leg still ahead of it)
+        self.cursor = None              # the spot being painted
         self.last_spot, self.walked = None, []
         self.been, self.heard_at = [], None     # for getting unstuck
-        self.trip_from = None           # (trail point, step count) where the trip on show began
+        self.road, self.road_step = None, 0      # (from, to) of the latest trip, and the step it began at
+        self.trip_to_paint = None
         self.rng = np.random.default_rng(seed)
         self.eye_note, self.pictures = None, []             # this leg's part of the trip
-        self.trip = Trip(self.folder, dict(size=size, seed=seed, per_leg=per_leg, words=len(space.words),
+        self.trip = Trip(self.folder, dict(size=size, seed=seed, words=len(space.words),
                                            goal=self.exp.goal, start=self.exp.markers['home'][0]))
         self.trip.log = [dict(e) for e in self.exp.events]
         self._watch()
@@ -225,30 +226,28 @@ class Loose:
                                     toward=toward, now_near=[w for w, _, _ in exp.near[:4]])) + '\n')
 
     # ------------------------------------------------------------------ one leg: walk, then paint
-    def shots(self, walked, k):
-        """What to paint for this leg: (caption, spot or None, prompt or None, steps still ahead)."""
+    def shots(self, k):
+        """What to paint for this leg: (caption, spot or None, prompt or None). The pictures lie on the straight
+        line from where the leg began to where it ended, not on the steps and detours in between."""
         if k['source'] == 'thought':
-            return [(self.exp.thought, None, self.exp.thought, 0)] if self.exp.thought.strip() else []
-        if not walked:
+            return [(self.exp.thought, None, self.exp.thought)] if self.exp.thought.strip() else []
+        if self.trip_to_paint is None:                     # it did not move: nothing new to see
             return []
-        n = len(walked)
-        picks = sorted({round(i) for i in np.linspace(0, n - 1, min(n, self.per_leg))})
+        a, b = self.trip_to_paint
+        spots = [a + (b - a) * j / (k['per_step'] + 1) for j in range(k['per_step'] + 2)]
+        if self.last_spot is not None and np.allclose(spots[0], self.last_spot):
+            spots = spots[1:]                               # the last trip already ended on this picture
         out = []
-        for i in picks:
-            w = walked[i]
-            if k['source'] == 'word':
-                out.append((w['word'], w['p'], f"{painter.CARRIER} {w['word']}", n - 1 - i))
-                continue
-            prev = self.last_spot if self.last_spot is not None else w['p']
-            for j in range(1, k['per_step'] + 1):          # spots between two steps make a smoother film
-                out.append((f"near {w['word']}", prev + (w['p'] - prev) * j / k['per_step'], None, n - 1 - i))
-            self.last_spot = w['p']
+        for spot in spots:
+            word = self.exp.sp.nearest(spot, 1)[0][0]
+            prompt = f'{painter.CARRIER} {word}' if k['source'] == 'word' else None
+            out.append((word if prompt else f'near {word}', spot, prompt))
         return out
 
-    def paint(self, walked):
+    def paint(self):
         k = dict(self.knob)
         ready = []
-        for caption, spot, prompt, ahead in self.shots(walked, k):
+        for caption, spot, prompt in self.shots(k):
             if self.fence.blocked(caption):
                 self.skipped += 1
                 continue
@@ -257,19 +256,19 @@ class Loose:
                 cond = painter.knob_words(self.lens, embeds, s, e, k['words'])
             else:
                 cond = self.lens.condition(prompt, k['words'], 0, k['sealed'], False, False, '', 0.0, 0, 7919, turn=True)
-            ready.append((caption, spot, ahead, tuple(t.cpu() for t in cond)))
-        for caption, spot, ahead, cond in ready:            # the card changes hands once per leg
+            ready.append((caption, spot, tuple(t.cpu() for t in cond)))
+        for caption, spot, cond in ready:            # the card changes hands once per leg
             began = time.time()
             img, _ = self.lens.generate(caption, target='text' if k['picture'] == 1.0 else 'spatial',
                                         beta=k['picture'], stage='double', size=self.size, seed=self.seed,
                                         steps=4, prepared=cond)
-            self.cursor = None if spot is None else (spot, ahead)
+            self.cursor = spot
             if self.filter and not self.filter.ok(img):
                 self.skipped += 1
                 self.exp.event('(a picture was held back by the filter)', 'world')
                 continue
             self.keep(img, caption, k, round(time.time() - began, 1))
-            self.to_see = img
+            self.to_see, self.last_spot = img, spot
             if self.exp.paused:
                 break
         self.cursor = None
@@ -283,7 +282,7 @@ class Loose:
         data = 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode('ascii')
         self.pictures.append(dict(file=f'frame_{self.count:05d}.png', caption=caption))
         with self.lock:
-            self.frames = (self.frames + [dict(i=self.count, img=data, caption=caption, seconds=seconds)])[-60:]
+            self.frames = (self.frames + [dict(i=self.count, img=data, caption=caption, seconds=seconds)])[-100:]
             self.count += 1
 
     def leg(self):
@@ -294,7 +293,7 @@ class Loose:
         knobs, goal = dict(self.knob), exp.goal
         heard, unread, held = exp.stats['listens'], exp.stats['unparsed'], self.skipped
         here, p0 = exp.near[0][0], exp.body.p.copy()
-        began_at = (exp.body.trail[-1], exp.stats['steps'])
+        step = exp.stats['steps']
         self.drift()                    # before deciding, so the explorer finds itself already moved
         p1 = exp.body.p.copy()
         if self.knob['restless'] and not exp.queue and self.circling():
@@ -304,9 +303,11 @@ class Loose:
             who = exp.think()
         p2 = exp.body.p.copy()
         action = exp.last_actions[-1] if exp.last_actions else ''
-        if exp.body.trail[-1] is not began_at[0]:      # it moved: this is now the trip the galaxy shows
-            self.trip_from = began_at
-        self.paint(self.walked)
+        self.trip_to_paint = None
+        if float(np.linalg.norm(p2 - p0)) > 1e-3 * exp.sp.m:      # it moved: the trip to paint and to show
+            self.trip_to_paint = self.road = (p0, p2)
+            self.road_step = step
+        self.paint()
         self.record(began, goal, knobs, here, who, action, (p0, p1, p2), heard, unread, held)
 
     def record(self, began, goal, knobs, here, who, action, spots, heard, unread, held):
@@ -378,17 +379,13 @@ class Loose:
     # ------------------------------------------------------------------ for the page
     def state(self):
         s = self.exp.state()
-        if self.trip_from:                  # only the latest trip, not the whole journey
-            mark, step = self.trip_from
-            at = next((i for i in range(len(s['trail']) - 1, -1, -1) if s['trail'][i] is mark), 0)
-            s['trail'] = s['trail'][at:]
-            s['crossings'] = [c for c in s['crossings'] if c['n'] > step]
         cursor = self.cursor
-        if cursor:                          # keep the galaxy where the newest picture was painted
-            spot, ahead = cursor
-            s['pos'] = self.exp.sp.to3d(spot).tolist()
-            if ahead:
-                s['trail'] = s['trail'][:-ahead] or s['trail'][:1]
+        if self.road:                       # the line being painted, not the whole journey
+            a, b = self.road
+            s['trail'] = [self.exp.sp.to3d(a + (b - a) * f).tolist() for f in np.linspace(0, 1, 12)]
+            s['crossings'] = [c for c in s['crossings'] if c['n'] > self.road_step]
+        if cursor is not None:              # keep the galaxy where the newest picture was painted
+            s['pos'] = self.exp.sp.to3d(cursor).tolist()
         return s
 
     def new_frames(self, after):
@@ -427,7 +424,7 @@ class Loose:
             if name in c:
                 k[name] = bool(c[name])
         if 'per_step' in c:
-            k['per_step'] = int(np.clip(int(c['per_step']), 1, 6))
+            k['per_step'] = int(np.clip(int(c['per_step']), 0, 60))
         return dict(ok=True, knob=k)
 
     def film(self, fps=8):
@@ -509,7 +506,6 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--size', type=int, default=512, help='picture size; bigger is slower')
     ap.add_argument('--seed', type=int, default=42, help='noise seed, the same for every frame')
-    ap.add_argument('--per-leg', type=int, default=7, help='most steps painted after one decision')
     ap.add_argument('--goal', default=GOALS[0])
     ap.add_argument('--start', default='thought', help='the word the explorer wakes up at')
     ap.add_argument('--limit', type=int, help='use only the first N words')
@@ -532,7 +528,7 @@ def main(argv=None):
     h.add_argument('--pull', type=float, default=0.5)
     h.add_argument('--boredom', type=float, default=0.5)
     h.add_argument('--mind', type=float, default=1.0, help='the knob on its own reading')
-    h.add_argument('--in-betweens', type=int, default=1, help='pictures per step')
+    h.add_argument('--in-betweens', type=int, default=6, help='pictures between the two ends of a trip')
     h.add_argument('--restless', action='store_true', help='when it circles one area, send it somewhere far')
     a = ap.parse_args(argv)
     picture_filter, eye_loader, checks = None, eye.load_siglip, None
@@ -550,7 +546,7 @@ def main(argv=None):
             except Exception as e:      # asked for a filter and cannot have one: do not run without saying so
                 raise SystemExit(f'The picture filter could not load ({e}). Fix that, or run with --no-filter.')
         lens = KleinLens()
-    app = Loose(lens, picture_filter, size=a.size, seed=a.seed, per_leg=a.per_leg, limit=a.limit, goal=a.goal,
+    app = Loose(lens, picture_filter, size=a.size, seed=a.seed, limit=a.limit, goal=a.goal,
                 start=a.start, eye_loader=eye_loader, names=a.names, more=a.more, words=a.words,
                 harvest_checks=checks)
     app.set_knob(dict(eye=a.eye or ('on' if a.headless else 'off'), pull=a.pull, boredom=a.boredom, mind=a.mind,

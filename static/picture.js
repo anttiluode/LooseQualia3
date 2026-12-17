@@ -28,7 +28,7 @@ document.getElementById('c_paint').insertAdjacentHTML('beforeend', `
   <div><label>paint <select id="k_source"><option value="spot">the spot itself</option><option value="word">the nearest word</option><option value="thought">what it thinks</option></select></label>
        <label><input type="checkbox" id="k_sealed" checked> sealed</label>
        <label title="when it circles one area, send it somewhere far"><input type="checkbox" id="k_restless"> restless</label>
-       <label>in-betweens <input type="number" id="k_per_step" value="1" min="1" max="6"></label></div>
+       <label title="pictures between where a trip starts and where it ends">images between <input type="number" id="k_per_step" value="6" min="0" max="60"></label></div>
   <div><label>knob: words <input type="range" id="k_words" min="0" max="3" step="0.05" value="1"> <b id="v_words">1.00</b></label>
        <label>picture <input type="range" id="k_picture" min="0" max="2.5" step="0.05" value="1"> <b id="v_picture">1.00</b></label></div>
   <div><label>knob: its mind <input type="range" id="k_mind" min="0.3" max="2" step="0.05" value="1"> <b id="v_mind">1.00</b></label>
