@@ -2,6 +2,7 @@
 
     python3.13 loose2.py                                   the page, at http://127.0.0.1:8031
     python3.13 loose2.py --headless --minutes 30           no page, writes trip.json
+    python3.13 loose2.py --headless --minutes 30 --no-paint --more 0     the quick way to study wear
     python3.13 loose2.py --headless --legs 60 --arms off,erode,random,reinforce
     python3.13 loose2.py --headless --legs 20 --scar runs/<run>/scar.npz --wear 0      an old scar, not worn further
     python3.13 loose2.py --tiny --headless --legs 3        plumbing check
@@ -36,6 +37,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 import numpy as np
 import torch
@@ -45,7 +47,7 @@ from space import unit
 
 Base = loose.Loose
 MODES = ('off', 'erode', 'random', 'reinforce')
-OPT = argparse.Namespace(mode='erode', wear=0.05, recover=0.01, budget=6.0, scar=None, probe_every=5)
+OPT = argparse.Namespace(mode='erode', wear=0.05, recover=0.01, budget=6.0, scar=None, probe_every=5, no_paint=False)
 
 # fixed inputs, the same in every run: how the worn model answers with no map, memory or position in them
 ASK = ['Say what is on your mind right now, in one or two sentences.',
@@ -170,7 +172,8 @@ class Wearing(Base):
             self.W0 = read_writes(self.lm, sp.words)
             np.save(path, self.W0)
         self.W = self.W0.copy()                         # the writes as the worn model makes them
-        self.C0, self.U0 = sp.C.copy(), sp.U.copy()     # the ruler
+        self.C0 = sp.C.copy()                           # the ruler
+        self.n0 = np.maximum(np.linalg.norm(self.C0, axis=1), 1e-9)
         self.sample = np.linspace(0, len(sp.words) - 1, min(1000, len(sp.words))).astype(int)
 
         folder = self.folder + f'_{OPT.mode}'
@@ -223,6 +226,8 @@ class Wearing(Base):
             sp.extra.clear()                            # live concepts are read again by the worn model
 
     def paint(self, walked):
+        if OPT.no_paint:                                # no FLUX, so the eye has nothing to look at
+            return
         with self.scar.off():
             super().paint(walked)
 
@@ -230,12 +235,15 @@ class Wearing(Base):
         leg = super().record(began, goal, knobs, here, who, action, spots, heard, unread, held)
         spot = self.exp.body.p.copy()
         steps = [w['p'] for w in self.walked] or [spot]      # standing still wears the ground too
+        began_wear = time.time()
         if self.scar.mode != 'off' and self.scar.wear > 0:
             for p in steps:
                 self.scar.dent(p, self.W)
             self.scar.relax(self.W, self.W0)
             self._move_map()
+        took = time.time() - began_wear
         leg['wear'] = self.measure(spot, len(steps))
+        leg['wear']['seconds'] = round(took, 1)
         if OPT.probe_every and leg['n'] % OPT.probe_every == 0:
             leg['probe'] = self.probe()
         self.save_scar()
@@ -243,12 +251,14 @@ class Wearing(Base):
         w = leg['wear']
         self.exp.event(f'wear {w["mode"]}: scar {w["scar_size"]:g}, words moved {w["moved_near"]:g} here, '
                        f'{w["moved_all"]:g} on average', 'world')
+        print(f'    leg {leg["n"]} took {leg["seconds"]:g}s, plus {w["seconds"]:g}s to wear the map; '
+              f'{w["neighbours_changed"]} of 8 neighbours differ from the old map', flush=True)
         return leg
 
     def measure(self, spot, steps):
         """Against the ruler. Distances are in units of the median word length."""
         sp, m = self.exp.sp, self.exp.sp.m
-        cos0, cos1 = self.U0 @ unit(spot), sp.U @ unit(spot)
+        cos0, cos1 = (self.C0 @ unit(spot)) / self.n0, sp.U @ unit(spot)
         k = min(8, len(cos0))
         near0, near1 = np.argsort(-cos0)[:k], np.argsort(-cos1)[:k]
         move = sp.C[self.sample] - self.C0[self.sample]
@@ -292,6 +302,7 @@ def main(argv=None):
     ap.add_argument('--budget', type=float, default=OPT.budget, help='largest size of the whole scar')
     ap.add_argument('--scar', help='start from a saved scar.npz')
     ap.add_argument('--probe-every', type=int, default=OPT.probe_every)
+    ap.add_argument('--no-paint', action='store_true', help='walk and wear only: no pictures and no eye')
     ap.add_argument('--arms', help='headless only: several modes one after another, e.g. off,erode,random')
     own, rest = ap.parse_known_args(argv)
     if '-h' in rest or '--help' in rest:
@@ -309,14 +320,18 @@ def main(argv=None):
                    '--recover', str(own.recover), '--budget', str(own.budget), '--probe-every', str(own.probe_every)]
             if own.scar:
                 cmd += ['--scar', own.scar]
+            if own.no_paint:
+                cmd += ['--no-paint']
             if subprocess.run(cmd).returncode:
                 raise SystemExit(f'the {mode} arm failed')
         return
-    for name in ('mode', 'wear', 'recover', 'budget', 'scar', 'probe_every'):
+    for name in ('mode', 'wear', 'recover', 'budget', 'scar', 'probe_every', 'no_paint'):
         setattr(OPT, name, getattr(own, name))
     OPT.wear = float(np.clip(OPT.wear, 0.0, 0.5))
     if not any(x.startswith('--port') for x in rest):
         rest += ['--port', '8031']
+    if own.no_paint:
+        rest += ['--eye', 'off']
     torch.manual_seed(0)                                # arms start from the same dice
     loose.Loose = Wearing
     try:
