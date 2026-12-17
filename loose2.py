@@ -1,17 +1,28 @@
 """loose2: LooseQualia 3 where walking wears the model. loose.py is not changed; this file sits beside it.
 
     python3.13 loose2.py                                   the page, at http://127.0.0.1:8031
-    python3.13 loose2.py --headless --legs 40 --no-paint --more 0                    one wearing walk
-    python3.13 loose2.py --headless --legs 40 --no-paint --more 0 --layers 0-8       wear the first nine blocks
-    python3.13 loose2.py --headless --legs 40 --no-paint --more 0 --arms off,erode,random
-    python3.13 loose2.py --headless --legs 30 --no-paint --more 0 --compare runs/<run>/scar.npz --seeds 1,2
+    python3.13 loose2.py --headless --legs 40 --no-paint                         one wearing walk, quick
+    python3.13 loose2.py --headless --legs 40 --no-paint --arms off,erode
+    python3.13 loose2.py --headless --legs 30 --no-paint --compare runs/<run>/scar.npz --seeds 1,2
     python3.13 loose2.py --tiny --headless --legs 3        plumbing check
 
 All other options are loose.py's. Do not run it at the same time as loose.py on one 12 GB card.
 
+The default: footprints that fade
+    Each leg wears the model where the explorer walked (--wear 0.2, shared over the leg's steps, so a long BRIDGE
+    wears no more than standing still), 5% of the whole scar fades every leg (--recover 0.05, half gone in about 14
+    legs), and the scar never grows past --budget 1.15. The first run (Dec 17) stayed clean up to a scar of about 1.2
+    (visited places changed 38 to 130 times more than far ones, plain-sentence surprise +0.03 to +0.08) and began
+    to break grammar past 1.3 ("anxiety about the and the unknown" at 1.69). A frozen scar only moved the rut;
+    the walk kept moving while the ground was still wearing.
+
+Words
+    The model's own whole words (--more 0 is the default here): about 12,800 places with modern words such as linux,
+    podcast or blockchain. Pieces the frequency list counts as words are dropped: n't stems (shouldn, hadn) and short
+    beginnings of a far more common word (hosp, aust). Some real but rare short words go too (candid, sever).
+
 What wears
-    The MLP's down_proj in the chosen blocks (--layers, default: block 8, where the landscape is read). With a unit
-    direction c where the explorer stepped:
+    The MLP's down_proj in the chosen blocks (--layers, default 0-8). With a unit direction c where it stepped:
         W' = (I - a c c^T) W            erode
         W' = (I + a c c^T) W            reinforce
     and the changes compound, T <- (I -+ a c c^T) T, W' = T W, the same T in every chosen block. It is applied to
@@ -21,8 +32,12 @@ What wears
 
 How the map follows
     --layers 8 alone: exactly, by arithmetic, after every leg (block 8's MLP writes are stored once per word).
-    Any earlier block: the worn Qwen reads every word again every --reread legs (default 10) and at the end.
-    Each read stops at block 8, so it is about a quarter of a full pass.
+    Any earlier block: the worn Qwen reads every word again every --reread legs (default 5) and at the end.
+    Each read stops at block 8, about a quarter of a full pass (about 11 s for 13,000 words on an RTX 3060).
+
+Two fixes to the walk
+    The start marker is called "start", not "home": the old name pulled the explorer toward the word home.
+    The same BRIDGE twice in a row is not walked (it went out and straight back); it steps forward instead.
 
 What stays frozen
     The ruler (the original map and its centre), what the model "calls" a spot, and the painter's reading of Qwen.
@@ -40,7 +55,10 @@ What is measured (trip.json, every --probe-every legs)
 The controls
     random (while wearing): the walk's dents turned by one fixed random rotation Q. It makes its own walk, so its
                             scar is not the same size as erode's.
-    --rotate (a loaded scar): Q T Q^T, the same size and singular values as T, unrelated in direction. Use this.
+    --rotate (a loaded scar): Q T Q^T, the same size and singular values as T. Q turns only inside the directions
+                            the words live in (90% of their variance), because a rotation of all directions put most
+                            of the Dec 17 scar where the MLPs hardly write: it hit far words ten times more softly
+                            than the real scar, so it was too weak to be a fair control. --rotate full is that old one.
     --compare <scar.npz>:   walks with no scar, the scar, and the rotated scar, worn no further, once greedy and
                             once per --seeds, and writes runs/compare_<time>.json.
 """
@@ -61,8 +79,12 @@ from space import unit
 
 Base = loose.Loose
 MODES = ('off', 'erode', 'random', 'reinforce')
-OPT = argparse.Namespace(mode='erode', wear=0.05, recover=0.01, budget=6.0, scar=None, probe_every=5, no_paint=False,
-                         layers='', reread=10, rotate=False, greedy=False, walk_seed=0, tag='')
+OPT = argparse.Namespace(mode='erode', wear=0.2, recover=0.05, budget=1.15, scar=None, probe_every=5, no_paint=False,
+                         layers=None, reread=5, rotate=None, greedy=False, walk_seed=0, tag='')
+LAYERS = '0-8'      # the default: wear the first nine blocks, so the map itself moves
+# n't stems the tokenizer holds as words ("shouldn" in "shouldn't")
+NT = {'didn', 'doesn', 'wasn', 'weren', 'aren', 'isn', 'couldn', 'wouldn', 'shouldn', 'hadn', 'hasn', 'mustn',
+      'needn', 'mightn', 'shan'}
 CARRIERS = ['One word that comes to mind is', 'I keep thinking about']
 N_SET = 12          # visited places and far places in the concept probe
 
@@ -114,10 +136,10 @@ class Scar:
         c = unit(np.asarray(p, np.float32))
         return self.Q @ c if self.Q is not None else c
 
-    def dent(self, p, writes):
+    def dent(self, p, writes, share=1.0):
         """One footprint at spot p. `writes` (block 8's MLP output per word, as worn now) is changed too, if kept."""
         c = self.direction(p).astype(np.float32)
-        a = self.wear if self.mode == 'reinforce' else -self.wear
+        a = share * (self.wear if self.mode == 'reinforce' else -self.wear)
         self.T += a * np.outer(c, c @ self.T)
         if writes is not None:
             along = writes @ c
@@ -151,6 +173,41 @@ class Scar:
 def rotation(d, seed=11):
     q, r = np.linalg.qr(np.random.default_rng(seed).standard_normal((d, d)))
     return (q * np.sign(np.diag(r))).astype(np.float32)
+
+
+def active_rotation(C, seed=11, share=0.9):
+    """A rotation that turns directions only inside the subspace the words live in (the top components holding
+    `share` of their variance) and leaves the rest alone, so a turned scar still hits directions the model uses."""
+    C = np.asarray(C, np.float64)
+    vals, vecs = np.linalg.eigh(C.T @ C)
+    vals, vecs = vals[::-1], vecs[:, ::-1]
+    k = int(np.searchsorted(np.cumsum(vals) / vals.sum(), share)) + 1
+    V = vecs[:, :k]
+    R = rotation(k, seed).astype(np.float64)
+    Q = np.eye(C.shape[1]) + V @ (R - np.eye(k)) @ V.T
+    return Q.astype(np.float32), k
+
+
+def whole_words():
+    """An `english` check for the harvest that also drops word pieces the frequency list counts as words: n't stems
+    (shouldn, hadn) and short beginnings of a far more common word (hosp, aust, gast). Common short words stay."""
+    from wordfreq import top_n_list, zipf_frequency
+    best = {}
+    for t in top_n_list('en', 300000):
+        f = None
+        for k in range(3, min(len(t), 7)):
+            f = zipf_frequency(t, 'en') if f is None else f
+            if best.get(t[:k], 0) < f:
+                best[t[:k]] = f
+
+    def english(w):
+        if w in NT:
+            return False
+        f = zipf_frequency(w, 'en')
+        if f < 2.0:
+            return False
+        return not (len(w) <= 6 and f < 3.5 and best.get(w, 0) > f + 1.0)
+    return english
 
 
 def parse_layers(spec, read, n):
@@ -218,13 +275,20 @@ def read_states(lm, words):
 
 class Wearing(Base):
     def __init__(self, lens, *args, **kw):
+        if kw.get('words', 'model') == 'model' and 'harvest_checks' not in kw:
+            kw['harvest_checks'] = dict(english=whole_words())
         super().__init__(lens, *args, **kw)
         sp, lm = self.exp.sp, self.lm
         old = np.load(OPT.scar) if OPT.scar else None
         if old is not None and 'layers' not in old.files:
             print('  this scar was made by an older loose2 that also dented attention; here it dents only the MLP',
                   flush=True)
-        spec = OPT.layers or (','.join(map(str, old['layers'])) if old is not None and 'layers' in old.files else '')
+        if OPT.layers is not None:
+            spec = OPT.layers
+        elif old is not None and 'layers' in old.files:
+            spec = ','.join(map(str, old['layers']))
+        else:
+            spec = LAYERS if len(lm.layers) > 9 else ''    # the tiny test model: block 8 does not exist
         layers = parse_layers(spec, lm.read, len(lm.layers))
         self.exact = layers == [lm.read]               # the map can follow by arithmetic
         self.map_moves = min(layers) <= lm.read
@@ -269,8 +333,9 @@ class Wearing(Base):
         if old is not None:
             T = old['T'].astype(np.float32)
             if OPT.rotate:
-                Q = rotation(self.scar.d)
+                Q, k = (rotation(self.scar.d), self.scar.d) if OPT.rotate == 'full' else active_rotation(self.C0)
                 T = Q @ T @ Q.T
+                print(f'  turned the scar inside {k} of {self.scar.d} directions', flush=True)
             self.scar.T, self.scar.dents, self.scar._t = T, max(int(old['dents']), 1), None
             if 'visited' in old.files:
                 self.sets = ([str(w) for w in old['visited']], [str(w) for w in old['far']])
@@ -280,13 +345,36 @@ class Wearing(Base):
                 print(f'  the loaded scar{" (rotated)" if OPT.rotate else ""}: specificity '
                       f'{scar_probe["specificity"]}, kl visited {scar_probe["visited"]["kl"]} '
                       f'far {scar_probe["far"]["kl"]}', flush=True)
+        self._guard()
         self.trip.settings.update(wear_mode=OPT.mode, wear=OPT.wear, recover=OPT.recover, budget=OPT.budget,
                                   layers=layers, map_follows='arithmetic' if self.exact else
                                   (f're-read every {OPT.reread} legs' if self.map_moves else 'does not move'),
                                   scar_loaded=OPT.scar, rotated=OPT.rotate, scar_probe=scar_probe,
                                   greedy=OPT.greedy, walk_seed=OPT.walk_seed, tag=OPT.tag, block=lm.read,
                                   frozen=dict(replies=self.frozen_replies, surprise=self.frozen_surprise))
-        self.exp.event(f'wear: {OPT.mode}, {OPT.wear:g} per step, blocks {spec or lm.read}', 'world')
+        self.exp.event(f'wear: {OPT.mode}, {OPT.wear:g} per leg, blocks {spec or lm.read}', 'world')
+
+    def _guard(self):
+        """Two fixes to the walk. The start marker was called "home", which pulled the explorer toward the word
+        home; it is "start" here. And the same BRIDGE twice in a row walks out and straight back to where it stands,
+        so the second one is not walked: it is told so and takes one step forward instead."""
+        exp = self.exp
+        if 'home' in exp.markers and 'start' not in exp.markers:
+            exp.markers = {('start' if k == 'home' else k): v for k, v in exp.markers.items()}
+        act = exp.act
+
+        def guarded(a, by):
+            if a.get('op') == 'bridge' and exp.last_actions and exp.describe(a) == exp.last_actions[-1]:
+                exp.recent.append(f'You just walked the road from "{a["a"]}" to "{a["b"]}". Walking it again '
+                                  f'teaches nothing new, so you only stepped forward. Choose another place.')
+                exp.event('(the same road twice in a row: one step forward instead)', 'world')
+                with exp.lock:
+                    exp.last_actions.append(exp.describe(a))
+                    exp.last_actions = exp.last_actions[-6:]
+                exp.walk(1, 0.25 * exp.sp.m)
+                return
+            return act(a, by)
+        exp.act = guarded
 
     def _ask(self, q):
         return self.lm.reply(q, max_new_tokens=40, temperature=0)
@@ -312,9 +400,10 @@ class Wearing(Base):
             if force:
                 self.W = self.W0 @ self.scar.T.T
             self._move_map()
+            self.map_read_at = n
         elif force or (OPT.reread and n % OPT.reread == 0):
             self._move_map(read_states(self.lm, self.exp.sp.words) - self.exp.sp.mu)
-        self.map_read_at = n
+            self.map_read_at = n
 
     def _move_map(self, C=None):
         sp = self.exp.sp
@@ -337,8 +426,8 @@ class Wearing(Base):
         steps = [w['p'] for w in self.walked] or [spot]      # standing still wears the ground too
         began_wear = time.time()
         if self.scar.mode != 'off' and self.scar.wear > 0:
-            for p in steps:
-                self.scar.dent(p, self.W)
+            for p in steps:                             # the leg's wear shared out over its steps
+                self.scar.dent(p, self.W, 1.0 / len(steps))
             self.scar.relax(self.W, self.W0)
             self.follow(leg['n'])
         took = time.time() - began_wear
@@ -508,13 +597,14 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(add_help=False)
     ap.add_argument('--mode', choices=MODES, default=OPT.mode)
-    ap.add_argument('--wear', type=float, default=OPT.wear, help='how much each step takes or adds (0 to 0.5)')
+    ap.add_argument('--wear', type=float, default=OPT.wear, help='how much one leg takes or adds, shared over its steps')
     ap.add_argument('--recover', type=float, default=OPT.recover, help='share of the scar that fades each leg')
     ap.add_argument('--budget', type=float, default=OPT.budget, help='largest size of the whole scar')
-    ap.add_argument('--layers', default='', help='blocks whose MLP wears: 8, 0-8, 8-20, 0,4,8 (default: block 8)')
+    ap.add_argument('--layers', default=None, help=f'blocks whose MLP wears: 8, 0-8, 8-20, 0,4,8 (default {LAYERS})')
     ap.add_argument('--reread', type=int, default=OPT.reread, help='re-read the map every N legs (layers before 8)')
     ap.add_argument('--scar', help='start from a saved scar.npz')
-    ap.add_argument('--rotate', action='store_true', help='turn the loaded scar by a random rotation: the control')
+    ap.add_argument('--rotate', nargs='?', const='words', choices=('words', 'full'),
+                    help='turn the loaded scar: inside the words\' own directions (default) or in all of them')
     ap.add_argument('--greedy', action='store_true', help='the explorer always takes its likeliest words')
     ap.add_argument('--walk-seed', type=int, default=0, help='the dice of the explorer when not greedy')
     ap.add_argument('--tag', default='', help='name the run folder with this instead of the mode')
@@ -532,7 +622,7 @@ def main(argv=None):
         cmd = [sys.executable, os.path.abspath(__file__), *rest, '--recover', str(own.recover),
                '--budget', str(own.budget), '--probe-every', str(own.probe_every), '--reread', str(own.reread),
                *extra]
-        if own.layers:
+        if own.layers is not None:
             cmd += ['--layers', own.layers]
         if own.no_paint:
             cmd += ['--no-paint']
@@ -554,6 +644,8 @@ def main(argv=None):
                 extra += ['--scar', own.scar]
             if own.greedy:
                 extra += ['--greedy']
+            if own.rotate:
+                extra += ['--rotate', own.rotate]
             if child(extra):
                 raise SystemExit(f'the {mode} arm failed')
         return
@@ -562,7 +654,8 @@ def main(argv=None):
         stamp = time.strftime('%H%M%S')
         dice = [('greedy', ['--greedy'])] + [(f'seed{d}', ['--walk-seed', d.strip()])
                                              for d in own.seeds.split(',') if d.strip()]
-        conds = [('none', []), ('scar', ['--scar', own.compare]), ('rotated', ['--scar', own.compare, '--rotate'])]
+        conds = [('none', []), ('scar', ['--scar', own.compare]),
+                 ('rotated', ['--scar', own.compare, '--rotate', own.rotate or 'words'])]
         folders = {c: [] for c, _ in conds}
         for name, how in dice:
             for cond, extra in conds:
@@ -591,6 +684,8 @@ def main(argv=None):
         raise SystemExit('--rotate turns a loaded scar: give --scar too')
     if not any(x.startswith('--port') for x in rest):
         rest += ['--port', '8031']
+    if not any(x.startswith(('--more', '--words')) for x in rest):
+        rest += ['--more', '0']                         # the model's own words, not the name-filled frequency list
     if own.no_paint:
         rest += ['--eye', 'off']
     torch.manual_seed(OPT.walk_seed)
