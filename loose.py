@@ -90,6 +90,7 @@ class Loose:
         self.cursor = None              # (spot being painted, steps of the leg still ahead of it)
         self.last_spot, self.walked = None, []
         self.been, self.heard_at = [], None     # for getting unstuck
+        self.trip_from = None           # (trail point, step count) where the trip on show began
         self.rng = np.random.default_rng(seed)
         self.eye_note, self.pictures = None, []             # this leg's part of the trip
         self.trip = Trip(self.folder, dict(size=size, seed=seed, per_leg=per_leg, words=len(space.words),
@@ -293,6 +294,7 @@ class Loose:
         knobs, goal = dict(self.knob), exp.goal
         heard, unread, held = exp.stats['listens'], exp.stats['unparsed'], self.skipped
         here, p0 = exp.near[0][0], exp.body.p.copy()
+        began_at = (exp.body.trail[-1], exp.stats['steps'])
         self.drift()                    # before deciding, so the explorer finds itself already moved
         p1 = exp.body.p.copy()
         if self.knob['restless'] and not exp.queue and self.circling():
@@ -302,6 +304,8 @@ class Loose:
             who = exp.think()
         p2 = exp.body.p.copy()
         action = exp.last_actions[-1] if exp.last_actions else ''
+        if exp.body.trail[-1] is not began_at[0]:      # it moved: this is now the trip the galaxy shows
+            self.trip_from = began_at
         self.paint(self.walked)
         self.record(began, goal, knobs, here, who, action, (p0, p1, p2), heard, unread, held)
 
@@ -374,6 +378,11 @@ class Loose:
     # ------------------------------------------------------------------ for the page
     def state(self):
         s = self.exp.state()
+        if self.trip_from:                  # only the latest trip, not the whole journey
+            mark, step = self.trip_from
+            at = next((i for i in range(len(s['trail']) - 1, -1, -1) if s['trail'][i] is mark), 0)
+            s['trail'] = s['trail'][at:]
+            s['crossings'] = [c for c in s['crossings'] if c['n'] > step]
         cursor = self.cursor
         if cursor:                          # keep the galaxy where the newest picture was painted
             spot, ahead = cursor

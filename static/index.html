@@ -460,6 +460,8 @@ function render() {
 
   if (S.dest) { dest.visible = true; dest.position.fromArray(S.dest.pos); } else dest.visible = false;
 
+  const onShow = new Set(S.crossings.map(c => c.n + ':' + c.to));       // diamonds of earlier trips go
+  for (const [k, mm] of crossMeshes) if (!onShow.has(k)) { scene.remove(mm); mm.material.dispose(); crossMeshes.delete(k); }
   for (const c of S.crossings) {
     const k = c.n + ':' + c.to;
     if (!crossMeshes.has(k)) {

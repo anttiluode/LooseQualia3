@@ -27,6 +27,16 @@ class Footprints(unittest.TestCase):
         self.assertGreater(leg['wear']['scar_size'], 0)
         self.assertLessEqual(app.scar.size(), loose2.OPT.budget + 1e-3)
 
+    def test_the_galaxy_shows_only_the_latest_trip(self):
+        app = self.app
+        for i in (5, 9):
+            app.exp.queue.append(dict(op='go', a=app.exp.sp.words[i]))
+            app.leg()
+        state, whole = app.state(), app.exp.state()
+        self.assertLess(len(state['trail']), len(whole['trail']))
+        self.assertIs(state['trail'][0], app.trip_from[0])
+        self.assertTrue(all(c['n'] > app.trip_from[1] for c in state['crossings']))
+
     def test_the_map_by_arithmetic_is_the_map_the_worn_model_reads(self):
         app = self.app
         app.scar.dent(app.exp.body.p, app.W, 0.5)
