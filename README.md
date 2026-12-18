@@ -1,5 +1,7 @@
 # LooseQualia 3
 
+(EDIT 18th: Added loose2.py that created some of the results. Use Loose.py for the experience still)
+
 **The latest LooseQualia.** Older versions: [LooseQualia](https://github.com/anttiluode/LooseQualia) and
 [LooseQualia2](https://github.com/anttiluode/LooseQualia2).
 
